@@ -117,6 +117,7 @@ mise run setup
 mise run check
 mise run test:local
 mise run build
+mise run check:dist
 ```
 
 Mise pins Python, uv, and the Temporal CLI. uv locks the dependency graph.
@@ -125,8 +126,8 @@ Python 3.13 is the current supported Python version.
 
 `test:local` starts and stops real Temporal development servers and uses DBOS's
 SQLite system database. It unsets inherited PostgreSQL test URLs and excludes
-the PostgreSQL marker; it does not require Docker. PostgreSQL and verify-full
-checks use separate, explicitly configured lanes.
+the PostgreSQL marker; it does not require Docker. PostgreSQL has a separate CI
+job. Verify-full checks need a caller-provided TLS database and do not run in CI.
 
 For PostgreSQL-backed checks, start Docker first:
 
@@ -152,6 +153,7 @@ The development `setup` task installs both extras.
 - [Local services and runnable examples](docs/local-development.md)
 - [Arrow messaging and DataFusion interfaces](docs/interfaces.md)
 - [Execution design and recovery contract](docs/design.md)
+- [CI coverage and distribution checks](docs/ci.md)
 - [Domain vocabulary](CONTEXT.md)
 
 ## License

@@ -3,8 +3,9 @@
 `.github/workflows/ci.yml` defines three independent Ubuntu jobs. It runs on
 `push`, `pull_request` and `workflow_dispatch`, with `permissions: contents: read`
 and a concurrency group that cancels obsolete runs of the same ref or pull request.
-The workflow has not yet run on GitHub; no CI result is claimed here. Every
-command below is a repository `mise` task or `uv`, so it can be run locally.
+Current execution results are in [GitHub Actions](https://github.com/josephjohncox/dagster-workflow-engines/actions/workflows/ci.yml).
+The workflow definition alone is not evidence of a passing run. Every command
+below uses a repository `mise` task, `uv` or `docker compose`, so it can be run locally.
 
 Actions are pinned to commit SHAs (tag commits verified through the GitHub API):
 
