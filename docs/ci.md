@@ -1,0 +1,60 @@
+# Continuous integration
+
+`.github/workflows/ci.yml` defines three independent Ubuntu jobs. It runs on
+`push`, `pull_request` and `workflow_dispatch`, with `permissions: contents: read`
+and a concurrency group that cancels obsolete runs of the same ref or pull request.
+The workflow has not yet run on GitHub; no CI result is claimed here. Every
+command below is a repository `mise` task or `uv`, so it can be run locally.
+
+Actions are pinned to commit SHAs (tag commits verified through the GitHub API):
+
+| Action | Tag | Commit |
+| --- | --- | --- |
+| `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| `jdx/mise-action` | v5.3.0 | `924e7c586e33d7d4bae9c14e26c5d22e2beb6e78` |
+
+Checkout does not persist credentials. Nothing is released, uploaded or signed.
+
+## Jobs
+
+| Job | Timeout | Commands |
+| --- | --- | --- |
+| `quality` | 30 min | `mise run setup`, `uv lock --check`, `mise run check`, `mise run build`, `mise run check:dist` |
+| `local-native` | 60 min | `mise run setup`, `mise run test:local` |
+| `postgres` | 45 min | `mise run setup`, `mise run dev:postgres`, `mise run test:postgres`, then always `docker compose down --volumes` |
+
+`mise run check` is lint, format check, `ty` and the unit tests
+(`pytest -m 'not integration'`). `test:local` runs the Temporal and DBOS/SQLite
+matrix. `test:postgres` runs `(postgres or dbos) and not verify_full` against the
+compose PostgreSQL. The final `down --volumes` removes only the container and
+volume created by that job's runner.
+
+## Distribution check
+
+`mise run check:dist` runs `python scripts/check_distributions.py dist LICENSE`
+after `mise run build`. It uses only the standard library, reads archives in memory
+and extracts nothing. For `workflow-ipc`, `datafusion-workflows` and
+`dagster-workflow-engines` it requires exactly one wheel and one sdist, and checks:
+
+- the root `LICENSE` is byte-identical in each (`dist-info/licenses/LICENSE` in
+  wheels, `<name>-<version>/LICENSE` in sdists);
+- the wheel metadata has `License-Expression: Apache-2.0` and the expected name;
+- the wheel contains `<package>/py.typed`;
+- no mandatory `Requires-Dist` (one without an `extra ==` marker) on `dagster*`,
+  `temporalio` or `dbos` in `workflow-ipc` and `datafusion-workflows`, or on
+  `temporalio` or `dbos` in `dagster-workflow-engines`.
+
+A missing or empty `dist/`, a missing, duplicate or malformed archive, and any
+failed check exit non-zero with a message per problem. The tests are in
+`tests/test_distribution_checks.py` and build small fake archives.
+
+## Not covered
+
+- TLS `sslmode=verify-full` PostgreSQL cases (marker `verify_full`) are excluded by
+  `test:postgres`, because the compose database has no TLS. They need a separate
+  caller-provided TLS database, so a lane with that infrastructure is still required.
+- Only Ubuntu runners are used. The suite assumes a POSIX filesystem, and processes
+  that share state need a shared local filesystem. Other platforms and network
+  filesystems are untested.
+- Built distributions are checked for structure only; they are not installed or
+  imported in a clean environment.

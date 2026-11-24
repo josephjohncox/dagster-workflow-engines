@@ -58,3 +58,7 @@ run = "uv build --all-packages"
 [tasks.check]
 description = "Run lint, formatting, type checks, and unit tests"
 depends = ["lint", "format:check", "typecheck", "test"]
+
+[tasks."check:dist"]
+description = "Verify built distributions (run after build): wheel and sdist, license, metadata, typing marker, dependencies"
+run = "python scripts/check_distributions.py dist LICENSE"
