@@ -11,3 +11,8 @@ the validation agent delivered its final prose report. Parent independently
 verified unchanged tracked/untracked source fingerprints and performed the
 remaining lock/build checks. See [the evidence matrix](../hardening-evidence.md)
 for requirements, expected skip coverage, assumptions and actual-checkout audit.
+
+These files record the initial hardening acceptance. `source-manifest.json` is
+its publication-time source/configuration snapshot, not a rolling manifest of
+later commits. New tests and CI results do not retroactively change those logs;
+consult the repository's Actions runs for current continuous-check results.
