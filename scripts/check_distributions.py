@@ -24,6 +24,8 @@ FORBIDDEN_MANDATORY_DEPENDENCIES: dict[str, frozenset[str]] = {
 
 MAX_MEMBER_BYTES = 1_000_000
 
+OPTIONAL_EXTRA_MARKER = re.compile(r"\s*extra\s*==\s*(['\"])[A-Za-z0-9][A-Za-z0-9._-]*\1\s*")
+
 
 def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).lower()
@@ -35,9 +37,12 @@ def requirement_name(requirement: str) -> str:
 
 
 def is_mandatory(requirement: str) -> bool:
-    """A requirement is mandatory unless an environment marker names an extra."""
+    """A requirement is optional only if its whole marker is `extra == 'name'`.
+
+    Any other marker (compound, negated, or unrecognized) is treated as mandatory.
+    """
     _, _, marker = requirement.partition(";")
-    return "extra" not in marker
+    return OPTIONAL_EXTRA_MARKER.fullmatch(marker) is None
 
 
 def find_one(dist_dir: Path, package: str, suffix: str) -> tuple[Path | None, str | None]:

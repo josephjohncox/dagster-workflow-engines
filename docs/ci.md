@@ -40,9 +40,12 @@ and extracts nothing. For `workflow-ipc`, `datafusion-workflows` and
   wheels, `<name>-<version>/LICENSE` in sdists);
 - the wheel metadata has `License-Expression: Apache-2.0` and the expected name;
 - the wheel contains `<package>/py.typed`;
-- no mandatory `Requires-Dist` (one without an `extra ==` marker) on `dagster*`,
-  `temporalio` or `dbos` in `workflow-ipc` and `datafusion-workflows`, or on
-  `temporalio` or `dbos` in `dagster-workflow-engines`.
+- no mandatory `Requires-Dist` on `dagster`, `temporalio` or `dbos` in
+  `workflow-ipc` and `datafusion-workflows`, or on `temporalio` or `dbos` in
+  `dagster-workflow-engines`. A requirement is optional only when its entire
+  marker is `extra == 'name'` (either quote style). Any other marker, including
+  `extra != 'name'`, compound markers that mention an extra, or anything
+  unrecognized, is conservatively treated as mandatory.
 
 A missing or empty `dist/`, a missing, duplicate or malformed archive, and any
 failed check exit non-zero with a message per problem. The tests are in

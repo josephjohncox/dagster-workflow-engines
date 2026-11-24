@@ -85,6 +85,12 @@ def test_optional_forbidden_dependencies_and_dagster_in_adapter_pass(dist: Path)
     assert run(dist) == []
 
 
+@pytest.mark.parametrize("marker", ["extra == 'dbos'", 'extra == "dbos"', "extra=='dbos'"])
+def test_exact_extra_marker_is_optional(dist: Path, marker: str) -> None:
+    write_wheel(dist, "dagster_workflow_engines", requires=(f"dbos>=3; {marker}",))
+    assert run(dist) == []
+
+
 def test_empty_directory_is_rejected(tmp_path: Path) -> None:
     (tmp_path / "LICENSE").write_bytes(LICENSE)
     empty = tmp_path / "dist"
@@ -146,6 +152,11 @@ def test_missing_typing_marker_is_rejected(dist: Path) -> None:
         ("datafusion_workflows", "dbos>=3"),
         ("dagster_workflow_engines", "temporalio>=1"),
         ("dagster_workflow_engines", "dbos>=3"),
+        ("dagster_workflow_engines", "dbos; extra != 'foo'"),
+        ("dagster_workflow_engines", "temporalio; python_version >= '3.13' or extra == 'temporal'"),
+        ("dagster_workflow_engines", "dbos; platform_release == 'extra-special'"),
+        ("dagster_workflow_engines", "dbos; extra == 'a' and python_version >= '3.13'"),
+        ("dagster_workflow_engines", "dbos; extra == foo"),
     ],
 )
 def test_mandatory_forbidden_dependency_is_rejected(
