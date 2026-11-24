@@ -1,0 +1,20 @@
+run_coordinator:
+  module: dagster._core.run_coordinator
+  class: QueuedRunCoordinator
+
+run_launcher:
+  module: dagster_workflow_engines.adapters
+  class: DurableRunLauncher
+  config:
+    backend: temporal
+    database_url:
+      env: WORKFLOW_DATABASE_URL
+    address:
+      env: TEMPORAL_ADDRESS
+
+run_monitoring:
+  enabled: true
+  max_resume_run_attempts: 0
+
+telemetry:
+  enabled: false

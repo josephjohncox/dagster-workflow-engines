@@ -1,0 +1,51 @@
+[project]
+name = "dagster-workflow-engines-workspace"
+version = "0.1.0"
+description = "Workspace for durable Dagster adapters, Arrow messaging, and DataFusion workflows"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.13,<3.14"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+dagster-workflow-engines = { workspace = true }
+workflow-ipc = { workspace = true }
+datafusion-workflows = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "build>=1.6.1,<2",
+    "dagster-webserver>=1.13.31,<1.14",
+    "pytest>=9.2,<10",
+    "pytest-cov>=7.1,<8",
+    "ruff>=0.17.6,<0.18",
+    "ty>=0.0.107,<0.1",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-config --strict-markers"
+markers = [
+    "integration: requires an external process or database",
+    "temporal: requires a Temporal server and worker",
+    "dbos: requires a DBOS application and system database",
+    "postgres: requires PostgreSQL",
+    "verify_full: requires a caller-supplied sslmode=verify-full database",
+    "flight: exercises an Arrow Flight client/server",
+]
+
+[tool.ty.environment]
+python-version = "3.13"

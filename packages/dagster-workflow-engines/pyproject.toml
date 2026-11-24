@@ -1,0 +1,23 @@
+[project]
+name = "dagster-workflow-engines"
+version = "0.1.0"
+description = "Bidirectional Dagster adapters for durable workflow engines"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "dagster>=1.13.31,<1.14",
+    "workflow-ipc>=0.1.0,<0.2",
+]
+
+[project.optional-dependencies]
+temporal = ["temporalio>=1.36.1,<2"]
+dbos = ["dbos>=3.6,<4"]
+
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dagster_workflow_engines"]

@@ -1,0 +1,43 @@
+{
+  "status": "passed",
+  "kind": "parent_summary_of_actual_tool_results",
+  "application": "strict patch application after all 72 baseline files and new-file collisions were checked",
+  "review": "independent static PASS; reviewer explicitly ran no tests",
+  "dependency_sync": "uv sync --all-packages --all-extras --locked passed",
+  "quality": {
+    "ruff": "passed",
+    "format": "passed",
+    "ty": "passed",
+    "lockfile": "passed"
+  },
+  "unit_selection": {
+    "command": "mise run check",
+    "passed": 122,
+    "deselected": 54,
+    "seconds": 119.13
+  },
+  "complete_matrix": {
+    "command": "mise exec -- uv run --all-packages --all-extras --locked pytest -q --tb=short -ra",
+    "environment": "caller-supplied verify-full PostgreSQL test URLs; RUN_TEMPORAL_LOCAL=1; RUN_DBOS_LOCAL=1",
+    "passed": 175,
+    "skipped": 1,
+    "seconds": 833.59,
+    "skip": "SQLite worker restart is separate from the PostgreSQL lane",
+    "alternate_coverage": "sqlite-temporal-local.txt: 146 passed, 30 deselected"
+  },
+  "after_hint_cleanup": {
+    "change": "rename unused Flight callback parameter to _descriptor; no behavior change",
+    "command": "pytest tests/test_transfer.py tests/test_flight_security.py -q --tb=short",
+    "passed": 8,
+    "seconds": 0.74,
+    "ruff_and_ty": "passed",
+    "active_lsp_errors": 0,
+    "reviewed_false_positive": "fixed PostgreSQL locking suffix; all runtime values are bound parameters"
+  },
+  "builds": {
+    "wheels": 3,
+    "source_distributions": 3,
+    "status": "passed"
+  },
+  "production_certification": false
+}

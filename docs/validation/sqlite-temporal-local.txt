@@ -1,0 +1,8 @@
+[test:local] $ env -u POSTGRES_TEST_DATABASE_URL -u DBOS_TEST_DATABASE_URL -u RECOVERY_PG_ENV uv run --all-packages --all-extras --locked pytest -m 'not postgres' -q '--tb=short' -ra
+........................................................................ [ 49%]
+........................................................................ [ 98%]
+..                                                                       [100%]
+146 passed, 30 deselected in 502.81s (0:08:22)
+real 1007.26
+user 253.03
+sys 86.93

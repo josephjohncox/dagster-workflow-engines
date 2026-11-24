@@ -1,0 +1,30 @@
+{
+  "owned_test_stacks_removed": true,
+  "owned_volumes_removed": true,
+  "temporary_private_keys_and_env_files_removed": true,
+  "working_copies_removed": [
+    "security",
+    "storage",
+    "recovery",
+    "integration",
+    "artifact-authority",
+    "dbos-coordination",
+    "parent-e2e",
+    "parent-audit",
+    "pg-tls",
+    "baseline.tls.pg.env",
+    "security.tls.pg.env",
+    "integration.tls.pg.env",
+    "dbos-coordination.pg.env",
+    "recovery.pg.env",
+    "artifact-authority.pg.env",
+    "security.pg.env",
+    "security.plaintext.pg.env",
+    "integration.plaintext.pg.env",
+    "storage.pg.env",
+    "baseline.pg.env",
+    "integration.pg.env"
+  ],
+  "retained": "immutable baseline and final delivered patch/manifest; native subagent artifacts remain retention-managed",
+  "user_project_files_untouched_by_cleanup": true
+}

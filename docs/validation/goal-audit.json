@@ -1,0 +1,18 @@
+{
+  "goal_id": "d97a9592-2e72-436f-b67a-071b106138f3",
+  "scope": "tested local/self-hosted hardening, not universal production certification",
+  "requirements": [
+    {"id": 1, "status": "verified", "requirement": "real PostgreSQL mailbox and DBOS lanes", "evidence": ["postgres-temporal-full-1.txt", "dbos-isolated-between.txt", "postgres-temporal-full-2.txt", "main-checkout-summary.json"]},
+    {"id": 2, "status": "verified", "requirement": "process-kill and restart commit seams with stable identity and explicit at-least-once effects", "tests": ["test_crash_matrix.py", "test_worker_restart.py", "test_worker_pid.py", "test_step_fence.py", "test_daemon_e2e.py"]},
+    {"id": 3, "status": "verified", "requirement": "configurable Flight/engine TLS and authentication, negative checks and redaction", "tests": ["test_flight_security.py", "test_temporal_security.py", "test_temporal_mtls.py", "test_dbos_ssl.py", "test_observability.py"], "limits": "Temporal API-key authorization and production certificate lifecycle require operator infrastructure; the test terminator is not a production frontend"},
+    {"id": 4, "status": "verified", "requirement": "transactional versioned SQLite/PostgreSQL upgrades and covered replay compatibility", "tests": ["test_schema_migrations.py", "test_artifact_authority.py", "test_handoff_envelope.py", "test_legacy_step_workflow.py"]},
+    {"id": 5, "status": "verified", "requirement": "explicit retention, authority-fenced conservative GC, pins and identity tombstones", "tests": ["test_artifact_scope.py", "test_artifact_authority.py", "test_retention.py"], "limits": "foreign references require explicit pins; legacy/history holders need deliberate release; vendor history tables are not scanned"},
+    {"id": 6, "status": "verified", "requirement": "payload/frontier/history bounds, dynamic/static graphs, pool enforcement or rejection, bounded DBOS threads/queues", "tests": ["test_bounds.py", "test_dbos_capacity.py", "test_dbos_queue_policy.py", "test_pool_resolution.py", "test_pool_exclusion.py", "test_pool_cache_scope.py", "test_step_heartbeat.py"]},
+    {"id": 7, "status": "verified", "requirement": "redacted operations, per-binding reconciliation, portable mise/uv checks and builds", "tests": ["test_observability.py", "test_launcher.py", "test_core.py", "test_workspace.py"], "commands": ["mise run check", "mise run build", "uv lock --check", "docker compose config --quiet"]}
+  ],
+  "independent_review": "static PASS; reviewer explicitly executed no tests",
+  "runtime_acceptance": {"same_database_full_runs": [{"passed": 175, "expected_skip": 1}, {"passed": 175, "expected_skip": 1}], "isolated_dbos_between": {"passed": 2}, "local_alternative": {"passed": 146, "deselected_postgres": 30}, "actual_checkout_full": {"passed": 175, "expected_skip": 1}, "actual_checkout_unit": {"passed": 122, "deselected": 54}},
+  "source_provenance": "tracked and untracked source fingerprints unchanged during the final read-only matrices; actual checkout strict apply verified 72 original baseline files",
+  "post_full_change": "one unused callback parameter renamed _descriptor; eight real Flight transfer/security cases plus lint/types and active diagnostics passed afterward",
+  "artifacts": "three wheels and three source distributions built; typing markers and Dagster-independent messaging/DataFusion dependencies checked"
+}

@@ -1,0 +1,21 @@
+run_coordinator:
+  module: dagster._core.run_coordinator
+  class: QueuedRunCoordinator
+
+run_launcher:
+  module: dagster_workflow_engines.adapters
+  class: DurableRunLauncher
+  config:
+    backend: dbos
+    database_url:
+      env: WORKFLOW_DATABASE_URL
+    dbos_database_url:
+      env: DBOS_DATABASE_URL
+    deployment: local
+
+run_monitoring:
+  enabled: true
+  max_resume_run_attempts: 0
+
+telemetry:
+  enabled: false

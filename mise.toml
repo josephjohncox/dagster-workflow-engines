@@ -1,0 +1,60 @@
+[tools]
+python = "3.13.18"
+uv = "0.13.9"
+temporal = "1.10.1"
+
+[env]
+UV_PYTHON = "3.13"
+
+[tasks.setup]
+description = "Install all workspace packages, backend extras, and development tools"
+run = "uv sync --all-packages --all-extras --locked"
+
+[tasks.lint]
+description = "Check Python source with Ruff"
+run = "uv run --locked ruff check ."
+
+[tasks.format]
+description = "Format Python source with Ruff"
+run = "uv run --locked ruff format ."
+
+[tasks."format:check"]
+description = "Check Python formatting"
+run = "uv run --locked ruff format --check ."
+
+[tasks.typecheck]
+description = "Check workspace types with ty"
+run = "uv run --locked ty check"
+
+[tasks.test]
+description = "Run unit tests"
+run = "uv run --locked pytest -m 'not integration'"
+
+[tasks."test:local"]
+description = "Run the local Temporal and DBOS/SQLite matrix; PostgreSQL has a separate task"
+env = { RUN_TEMPORAL_LOCAL = "1", RUN_DBOS_LOCAL = "1" }
+run = "env -u POSTGRES_TEST_DATABASE_URL -u DBOS_TEST_DATABASE_URL -u RECOVERY_PG_ENV uv run --all-packages --all-extras --locked pytest -m 'not postgres'"
+
+[tasks."test:postgres"]
+description = "Run PostgreSQL/DBOS tests against an already-running local PostgreSQL. The compose default has no TLS; verify-full cases are marked verify_full and are not selected here."
+run = """
+export POSTGRES_TEST_DATABASE_URL="${POSTGRES_TEST_DATABASE_URL:-postgresql://workflow:workflow@localhost:5432/workflows}"
+export DBOS_TEST_DATABASE_URL="${DBOS_TEST_DATABASE_URL:-postgresql+psycopg://workflow:workflow@localhost:5432/workflows}"
+uv run --all-packages --all-extras --locked pytest -m '(postgres or dbos) and not verify_full'
+"""
+
+[tasks."dev:postgres"]
+description = "Start the local development PostgreSQL database"
+run = "docker compose up -d --wait"
+
+[tasks."dev:temporal"]
+description = "Run a local Temporal server with file-backed persistence"
+run = "mkdir -p .state && temporal server start-dev --db-filename .state/temporal.db"
+
+[tasks.build]
+description = "Build every workspace distribution"
+run = "uv build --all-packages"
+
+[tasks.check]
+description = "Run lint, formatting, type checks, and unit tests"
+depends = ["lint", "format:check", "typecheck", "test"]

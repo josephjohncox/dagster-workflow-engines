@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: workflow
+      POSTGRES_PASSWORD: workflow
+      POSTGRES_DB: workflows
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - workflow-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workflow -d workflows"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  workflow-postgres:
