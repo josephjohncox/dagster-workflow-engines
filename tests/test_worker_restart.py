@@ -21,6 +21,7 @@ from workflow_ipc.messages import fingerprint
 from examples.jobs import dynamic_job
 from tests.crash_targets import partial_job, three_step_job
 from tests.crashlib import child_env, kill_group, open_logged_process, wait_ready
+from tests.results import result_object
 
 pytestmark = [pytest.mark.integration]
 
@@ -162,7 +163,10 @@ def _check_engine(tmp_path: Path, config: dict, *, dbos_log: Path | None = None)
             execution = recovered.submit(info["key"], Submission(**info["submission"]))
             assert execution.execution_id == accepted
             assert recovered.bindings.submitted(execution)
-            assert recovered.wait(execution, timeout=60, interval=0.1)["status"] == "SUCCESS"
+            assert (
+                result_object(recovered.wait(execution, timeout=60, interval=0.1))["status"]
+                == "SUCCESS"
+            )
         finally:
             recovered.close()
 
@@ -170,7 +174,7 @@ def _check_engine(tmp_path: Path, config: dict, *, dbos_log: Path | None = None)
             config, three_step_job, tmp_path / "chain"
         )
         try:
-            assert coordinator.wait(execution, timeout=60, interval=0.1)["status"] == "SUCCESS"
+            assert _waited(coordinator, execution)["status"] == "SUCCESS"
             if config["backend"] == "dbos":
                 from dagster_workflow_engines.dbos import DBOSEngine
 
@@ -202,7 +206,7 @@ def _check_engine(tmp_path: Path, config: dict, *, dbos_log: Path | None = None)
         kill_group(worker)
         assert _success_counts(instance, request["run_id"]).get("emit") == 1
         worker = _start_worker(tmp_path, "worker-c", queue_env)
-        assert coordinator.wait(execution, timeout=60, interval=0.1)["status"] == "SUCCESS"
+        assert _waited(coordinator, execution)["status"] == "SUCCESS"
         assert _success_counts(instance, request["run_id"]) == {
             "emit": 1,
             "double[a]": 1,
@@ -237,7 +241,7 @@ def _check_engine(tmp_path: Path, config: dict, *, dbos_log: Path | None = None)
         kill_group(worker)
         clean = {key: value for key, value in partial_env.items() if key != "CRASH_PARTIAL_BARRIER"}
         worker = _start_worker(tmp_path, "worker-e", clean)
-        assert coordinator.wait(execution, timeout=60, interval=0.1)["status"] == "SUCCESS"
+        assert _waited(coordinator, execution)["status"] == "SUCCESS"
         assert int((partial_root / "effect").read_text()) == 2
         assert int((partial_root / "sink").read_text()) == 1
         assert _success_counts(instance, request["run_id"]) == {
@@ -270,7 +274,7 @@ def _check_engine(tmp_path: Path, config: dict, *, dbos_log: Path | None = None)
             assert coordinator.engine.status(execution.execution_id).value != "succeeded"
             kill_group(worker)
             worker = _start_worker(tmp_path, "worker-g", queue_env)
-            assert coordinator.wait(execution, timeout=60, interval=0.1)["status"] == "SUCCESS"
+            assert _waited(coordinator, execution)["status"] == "SUCCESS"
         finally:
             coordinator.close()
             instance.dispose()
@@ -336,3 +340,7 @@ def test_dbos_postgres_worker_restart(tmp_path):
         "queue": "restart-" + uuid4().hex[:8],
     }
     _check_engine(tmp_path, config, dbos_log=tmp_path / "worker-alien.log")
+
+
+def _waited(coordinator, execution) -> dict[str, object]:
+    return result_object(coordinator.wait(execution, timeout=60, interval=0.1))

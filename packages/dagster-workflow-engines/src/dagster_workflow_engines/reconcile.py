@@ -4,6 +4,7 @@ import json
 import logging
 
 from dagster_workflow_engines.core import Coordinator, Execution, Status
+from dagster_workflow_engines.identity import engine_identity, execution_id, submission_key
 from dagster_workflow_engines.runtime import _event, open_run
 
 logger = logging.getLogger(__name__)
@@ -38,33 +39,38 @@ def reconcile_runs(coordinator: Coordinator) -> dict:
             (coordinator.engine.identity,),
         ).fetchall()
     failures: list[dict[str, str]] = []
-    for key, execution_id, body, applied in rows:
+    for key, stored_id, body, applied in rows:
         if applied:
             continue
         if not str(key).startswith("dagster:run:"):
             continue
         try:
-            _apply_binding(coordinator, key, execution_id, body)
+            _apply_binding(coordinator, key, stored_id, body)
         except Exception as exc:
             logger.error("Binding %s was not applied (%s)", key, type(exc).__name__)
             failures.append(
-                {"key": str(key), "execution_id": str(execution_id), "error": type(exc).__name__}
+                {"key": str(key), "execution_id": str(stored_id), "error": type(exc).__name__}
             )
     if failures:
         raise ReconciliationError(failures)
     return outcomes
 
 
-def _apply_binding(coordinator: Coordinator, key: str, execution_id: str, body: str) -> None:
+def _apply_binding(coordinator: Coordinator, key: str, stored_execution_id: str, body: str) -> None:
     try:
         request = json.loads(body)
     except ValueError as exc:
         raise RuntimeError("Corrupt persisted run binding") from exc
     if not isinstance(request, dict) or request.get("workflow") != "dagster.pushdown.v1":
         return
-    execution = coordinator.bindings.reserve(coordinator.engine.identity, key, request)
-    if execution.execution_id != execution_id:
-        raise RuntimeError("Persisted execution id does not match the binding")
+    # The row is already this binding's record. Do not reserve its decoded JSON
+    # again: an older release may have stored it under a digest that a fresh
+    # encoding of the same data would not reproduce.
+    execution = Execution(
+        engine_identity(coordinator.engine.identity),
+        submission_key(key),
+        execution_id(stored_execution_id),
+    )
     status = coordinator.status(execution)
     expected = _DAGSTER_TERMINAL.get(status)
     if expected is None:
@@ -89,4 +95,5 @@ def iter_bindings(coordinator: Coordinator) -> list[Execution]:
             WHERE engine=? ORDER BY submission_key""",
             (coordinator.engine.identity,),
         ).fetchall()
-    return [Execution(coordinator.engine.identity, key, execution_id) for key, execution_id in rows]
+    identity = engine_identity(coordinator.engine.identity)
+    return [Execution(identity, submission_key(key), execution_id(eid)) for key, eid in rows]

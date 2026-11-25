@@ -58,7 +58,7 @@ class ControlHandler:
             return decode(bytes(row[1]))
         value = message.json_value()
         if message.kind == "workflow.submit.v1":
-            execution = self.coordinator.submit(message.submission_key, Submission(**value))
+            execution = self.coordinator.submit(message.submission_key, Submission.from_wire(value))
             result = asdict(execution)
         elif message.kind in {"workflow.status.v1", "workflow.cancel.v1"}:
             execution = Execution(**value)

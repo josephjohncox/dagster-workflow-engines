@@ -2,13 +2,16 @@
 
 import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NewType
 from uuid import uuid4
 
 from workflow_ipc.database import Database
 from workflow_ipc.faults import fault_point
 from workflow_ipc.messages import ConflictError, Envelope, decode, encode
 from workflow_ipc.migrations import Migration, Schema, migrate
+from workflow_ipc.receipts import DurableReceipt, Receipt, require_durable
 
 
 def _create_messages(tx) -> None:
@@ -30,10 +33,13 @@ class StaleLeaseError(RuntimeError):
     pass
 
 
+LeaseToken = NewType("LeaseToken", str)
+
+
 @dataclass(frozen=True)
 class Delivery:
     message: Envelope
-    token: str
+    token: LeaseToken
     attempts: int
 
 
@@ -82,7 +88,7 @@ class Mailbox:
             ).fetchone()
             if row is None:
                 return None
-            token = str(uuid4())
+            token = LeaseToken(str(uuid4()))
             tx.execute(
                 """UPDATE workflow_messages SET token=?, lease_until=?, attempts=attempts+1
                 WHERE mailbox=? AND message_id=?""",
@@ -93,6 +99,11 @@ class Mailbox:
         return delivery
 
     def ack(self, delivery: Delivery) -> None:
+        self._finish(delivery, done=True, delay=0)
+
+    def _ack_after_durable_receipt(self, delivery: Delivery, receipt: DurableReceipt) -> None:
+        if receipt.message_id != delivery.message.message_id:
+            raise ValueError("Receipt identity mismatch")
         self._finish(delivery, done=True, delay=0)
 
     def retry(self, delivery: Delivery, *, delay: float = 0) -> None:
@@ -120,7 +131,9 @@ class Mailbox:
                 raise StaleLeaseError("The processing lease expired or was replaced")
 
 
-def dispatch_one(outbox: Mailbox, send, *, lease_seconds: float = 60) -> bool:
+def dispatch_one(
+    outbox: Mailbox, send: Callable[[Envelope], Receipt], *, lease_seconds: float = 60
+) -> bool:
     """A lost receipt causes redelivery, never deletion before send succeeds.
 
     Use a durable receiver for end-to-end durable delivery. Direct Flight receipt
@@ -130,12 +143,10 @@ def dispatch_one(outbox: Mailbox, send, *, lease_seconds: float = 60) -> bool:
     if delivery is None:
         return False
     try:
-        receipt = send(delivery.message)
-        if not receipt.durable:
-            raise ValueError("An outbox requires a durable receiver receipt")
+        durable = require_durable(send(delivery.message), delivery.message.message_id)
         fault_point("after_durable_receipt_before_outbox_ack")
     except Exception:
         outbox.retry(delivery)
         raise
-    outbox.ack(delivery)
+    outbox._ack_after_durable_receipt(delivery, durable)
     return True

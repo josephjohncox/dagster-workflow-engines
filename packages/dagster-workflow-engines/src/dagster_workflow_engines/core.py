@@ -1,15 +1,36 @@
 """Stable submission identities and durable engine reconciliation."""
 
-import json
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Protocol
 
 from workflow_ipc.database import Database
 from workflow_ipc.faults import fault_point
-from workflow_ipc.messages import ConflictError, canonical_json, fingerprint
+from workflow_ipc.messages import ConflictError
 from workflow_ipc.migrations import Migration, Schema, migrate
+
+from dagster_workflow_engines.identity import (
+    EngineIdentity,
+    ExecutionId,
+    SubmissionKey,
+    engine_identity,
+    execution_id,
+    execution_id_for,
+    submission_key,
+)
+from dagster_workflow_engines.submission import Submission
+
+__all__ = [
+    "BINDINGS_SCHEMA",
+    "Bindings",
+    "Coordinator",
+    "Engine",
+    "Execution",
+    "Reservation",
+    "Status",
+    "Submission",
+]
 
 
 def _create_bindings(tx) -> None:
@@ -53,22 +74,32 @@ class Status(StrEnum):
 
 
 @dataclass(frozen=True)
-class Submission:
-    workflow: str
-    payload: dict[str, Any]
-    queue: str = "dagster"
+class Execution:
+    """The binding handle. Each field is parsed into its own identity role."""
 
-    def __post_init__(self):
-        if not self.workflow or not self.queue:
-            raise ValueError("workflow and queue are required")
-        canonical_json(self.payload)
+    engine: EngineIdentity
+    key: SubmissionKey
+    execution_id: ExecutionId
+
+    def __post_init__(self) -> None:
+        engine_identity(self.engine)
+        submission_key(self.key)
+        execution_id(self.execution_id)
 
 
 @dataclass(frozen=True)
-class Execution:
-    engine: str
-    key: str
-    execution_id: str
+class Reservation:
+    """A committed binding paired with the immutable request it covers.
+
+    ``Bindings`` creates one by reserving a new request, or by reading a stored
+    request, always with the execution ID that was recorded for the key.
+    Holding a reservation says nothing about whether the engine has accepted the
+    request: the stored ``submitted`` bit is only the local record that this
+    system once saw the engine's submit call return.
+    """
+
+    execution: Execution
+    submission: Submission
 
 
 class Engine(Protocol):
@@ -76,7 +107,7 @@ class Engine(Protocol):
 
     def submit(self, execution_id: str, submission: Submission) -> None: ...
     def status(self, execution_id: str) -> Status: ...
-    def result(self, execution_id: str) -> Any: ...
+    def result(self, execution_id: str) -> object: ...
     def cancel(self, execution_id: str) -> None: ...
     def close(self) -> None: ...
 
@@ -86,11 +117,20 @@ class Bindings:
         self.database = database
         migrate(database, BINDINGS_SCHEMA)
 
-    def reserve(self, engine: str, key: str, request: dict) -> Execution:
+    def reserve(self, engine: str, key: str, submission: Submission) -> Reservation:
+        """Commit the intent to submit, or find the earlier commit for this key.
+
+        The stored request body and its digest come from one immutable byte
+        sequence. A second reservation for the same key must have the same
+        digest, and always returns the execution ID that was first recorded.
+        """
+        if not isinstance(submission, Submission):
+            raise TypeError("reserve needs a Submission, not a raw request dict")
         if not engine or not key:
             raise ValueError("engine identity and caller submission key are required")
-        digest = fingerprint(request)
-        execution_id = "dw-" + fingerprint([engine, key])
+        identity, caller_key = engine_identity(engine), submission_key(key)
+        request = submission.canonical_request
+        digest = submission.digest
         with self.database.transaction() as tx:
             tx.execute(
                 """INSERT INTO workflow_bindings
@@ -98,41 +138,52 @@ class Bindings:
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (engine, submission_key) DO NOTHING""",
                 (
-                    engine,
-                    key,
-                    execution_id,
+                    identity,
+                    caller_key,
+                    execution_id_for(identity, caller_key),
                     digest,
-                    canonical_json(request).decode(),
+                    request.decode(),
                     Status.PENDING,
                 ),
             )
             row = tx.execute(
                 """SELECT execution_id, digest FROM workflow_bindings
                 WHERE engine=? AND submission_key=?""",
-                (engine, key),
+                (identity, caller_key),
             ).fetchone()
             if row[1] != digest:
                 raise ConflictError(
                     "Submission key reused with different workflow, queue, or input"
                 )
-        return Execution(engine, key, row[0])
+        return Reservation(Execution(identity, caller_key, execution_id(row[0])), submission)
 
-    def pending(self, engine: str) -> list[tuple[Execution, Submission]]:
+    def pending(self, engine: str) -> list[Reservation]:
+        """Unfinished bindings, each replayed from its own stored request body."""
+        identity = engine_identity(engine)
         with self.database.transaction() as tx:
             rows = tx.execute(
                 """SELECT submission_key, execution_id, request FROM workflow_bindings
                 WHERE engine=? AND state NOT IN (?, ?, ?) ORDER BY submission_key""",
-                (engine, Status.SUCCEEDED, Status.FAILED, Status.CANCELED),
+                (identity, Status.SUCCEEDED, Status.FAILED, Status.CANCELED),
             ).fetchall()
         try:
             return [
-                (Execution(engine, key, eid), Submission(**json.loads(body)))
+                Reservation(
+                    Execution(identity, submission_key(key), execution_id(eid)),
+                    Submission.from_persisted(body),
+                )
                 for key, eid, body in rows
             ]
         except (ValueError, TypeError) as exc:
             raise RuntimeError("Corrupt persisted workflow binding") from exc
 
     def submitted(self, execution: Execution, *, mark: bool = False) -> bool:
+        """Read, or with ``mark`` record, that an engine submit call returned.
+
+        ``False`` does not mean the engine never accepted the request; a crash
+        or lost response can leave an accepted execution unmarked. Only a
+        reservation's stored execution ID makes the next send safe.
+        """
         with self.database.transaction() as tx:
             if mark:
                 tx.execute(
@@ -196,9 +247,17 @@ class Coordinator:
     def submit(self, key: str, submission: Submission) -> Execution:
         # Reserve before contacting the engine. If the response is lost, the next
         # attempt uses the same ID; each backend must reject reuse, not start anew.
-        execution = self.bindings.reserve(self.engine.identity, key, asdict(submission))
+        return self._deliver(self.bindings.reserve(self.engine.identity, key, submission))
+
+    def _deliver(self, reservation: Reservation) -> Execution:
+        """Send a reserved request unless this system already saw a send return.
+
+        The local mark follows the engine call, so it is never written for a send
+        that did not return.
+        """
+        execution = reservation.execution
         if not self.bindings.submitted(execution):
-            self.engine.submit(execution.execution_id, submission)
+            self.engine.submit(execution.execution_id, reservation.submission)
             # Engine acceptance and the local submitted bit are different commits.
             fault_point("after_engine_accept_before_local_record")
             self.bindings.submitted(execution, mark=True)
@@ -213,7 +272,7 @@ class Coordinator:
         self.bindings.record(execution, status)
         return status
 
-    def result(self, execution: Execution) -> Any:
+    def result(self, execution: Execution) -> object:
         self._check(execution)
         return self.engine.result(execution.execution_id)
 
@@ -223,7 +282,7 @@ class Coordinator:
 
     def wait(
         self, execution: Execution, *, timeout: float | None = None, interval: float = 1
-    ) -> Any:
+    ) -> object:
         """Blocking helper for ops/clients; use native timers in durable workflows."""
         if interval <= 0 or (timeout is not None and timeout < 0):
             raise ValueError("Invalid wait timeout or interval")
@@ -238,10 +297,8 @@ class Coordinator:
     def reconcile(self) -> dict[str, Status]:
         # Also retries reserved-but-never-submitted intents. Never mint a new ID.
         outcomes = {}
-        for execution, submission in self.bindings.pending(self.engine.identity):
-            if not self.bindings.submitted(execution):
-                self.engine.submit(execution.execution_id, submission)
-                self.bindings.submitted(execution, mark=True)
+        for reservation in self.bindings.pending(self.engine.identity):
+            execution = self._deliver(reservation)
             outcomes[execution.key] = self.status(execution)
         return outcomes
 

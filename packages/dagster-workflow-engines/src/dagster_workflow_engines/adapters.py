@@ -1,7 +1,6 @@
 """Dagster run launcher, executor, and workflow-delegation resource."""
 
 import logging
-from dataclasses import asdict
 
 from dagster import Bool, Field, Int, StringSource, executor, resource
 from dagster._core.execution.retries import RetryMode
@@ -19,9 +18,14 @@ from dagster._core.launcher.base import (
 )
 from dagster._serdes import ConfigurableClass, ConfigurableClassData, serialize_value
 from workflow_ipc.database import Database
-from workflow_ipc.messages import fingerprint
 
 from dagster_workflow_engines.core import Bindings, Coordinator, Execution, Status, Submission
+from dagster_workflow_engines.identity import (
+    EngineIdentity,
+    engine_identity,
+    execution_id_for,
+    submission_key,
+)
 from dagster_workflow_engines.runtime import run_request
 
 logger = logging.getLogger(__name__)
@@ -49,13 +53,13 @@ CONFIG = {
 }
 
 
-def engine_identity_from_config(config: dict) -> str:
+def engine_identity_from_config(config: dict) -> EngineIdentity:
     if config["backend"] == "temporal":
         address = config.get("address", "localhost:7233")
         namespace = config.get("namespace", "default")
-        return f"temporal:{address}/{namespace}"
+        return engine_identity(f"temporal:{address}/{namespace}")
     if config["backend"] == "dbos":
-        return f"dbos:{config.get('deployment', 'local')}"
+        return engine_identity(f"dbos:{config.get('deployment', 'local')}")
     raise ValueError("backend must be temporal or dbos")
 
 
@@ -123,8 +127,8 @@ class DurableRunLauncher(RunLauncher, ConfigurableClass):
         # start response must not make Dagster mark an accepted external run failed.
         bindings = Bindings(Database(self.config["database_url"]))
         execution = bindings.reserve(
-            engine_identity_from_config(self.config), key, asdict(submission)
-        )
+            engine_identity_from_config(self.config), key, submission
+        ).execution
         try:
             self._instance.add_run_tags(
                 run.run_id, {"durable/execution_id": execution.execution_id}
@@ -138,9 +142,9 @@ class DurableRunLauncher(RunLauncher, ConfigurableClass):
             )
 
     def _execution(self, run_id: str) -> Execution:
-        key = f"dagster:run:{run_id}"
+        key = submission_key(f"dagster:run:{run_id}")
         engine = engine_identity_from_config(self.config)
-        return Execution(engine, key, "dw-" + fingerprint([engine, key]))
+        return Execution(engine, key, execution_id_for(engine, key))
 
     def terminate(self, run_id: str) -> bool:
         self.coordinator.cancel(self._execution(run_id))

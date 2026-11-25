@@ -9,6 +9,8 @@ import time
 from dagster import DagsterInstance
 from dagster_workflow_engines.core import Execution, Status, Submission
 
+from tests.results import result_object
+
 SCRIPT = """
 import json
 import os
@@ -34,7 +36,7 @@ execution = coordinator.submit(key, submission)
 ready = Path(os.environ["CRASH_TEST_READY"])
 temporary = ready.with_suffix(".pending")
 temporary.write_text(json.dumps({
-    "execution": asdict(execution), "submission": asdict(submission),
+    "execution": asdict(execution), "submission": submission.to_wire(),
     "request": request, "key": key,
 }))
 os.replace(temporary, ready)
@@ -71,7 +73,10 @@ def check_controller_crash(coordinator, config, tmp_path):
             child.kill()
             child.wait(timeout=10)
             assert child.returncode != 0
-            assert coordinator.wait(execution, timeout=40, interval=0.1)["status"] == "SUCCESS"
+            assert (
+                result_object(coordinator.wait(execution, timeout=40, interval=0.1))["status"]
+                == "SUCCESS"
+            )
             # Recovery reads the same binding, never launches a replacement.
             assert coordinator.submit(info["key"], Submission(**info["submission"])) == execution
             from dagster._core.instance.ref import InstanceRef

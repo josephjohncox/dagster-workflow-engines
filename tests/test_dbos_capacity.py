@@ -25,6 +25,7 @@ from dagster_workflow_engines.triggers import DagsterIngress, Target
 
 from examples.jobs import static_job
 from tests.crashlib import child_env, kill_group, open_logged_process
+from tests.results import result_object
 
 pytestmark = [pytest.mark.integration, pytest.mark.dbos]
 
@@ -404,9 +405,9 @@ def test_cli_worker_runs_pushdown_while_control_waits_are_full(tmp_path, monkeyp
                         queue,
                     ),
                 )
-                assert coordinator.wait(launch, timeout=30, interval=0.1)["run_id"] == (
-                    ingress.run_id("cli-launch")
-                )
+                assert result_object(coordinator.wait(launch, timeout=30, interval=0.1))[
+                    "run_id"
+                ] == (ingress.run_id("cli-launch"))
                 waits = []
                 for index in range(2):
                     key = f"cli-wait-{index}"
@@ -457,7 +458,10 @@ def test_cli_worker_runs_pushdown_while_control_waits_are_full(tmp_path, monkeyp
                     f"dagster:run:{run.run_id}",
                     Submission("dagster.pushdown.v1", run_request(instance, run.run_id), queue),
                 )
-                assert coordinator.wait(producer, timeout=60, interval=0.1)["status"] == "SUCCESS"
+                assert (
+                    result_object(coordinator.wait(producer, timeout=60, interval=0.1))["status"]
+                    == "SUCCESS"
+                )
                 assert instance.get_run_by_id(ingress.run_id("cli-blocked")) is None
                 assert coordinator.status(blocked) == Status.PENDING
                 coordinator.cancel(waits[0])

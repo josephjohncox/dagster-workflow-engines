@@ -1,13 +1,13 @@
 """Flight command delivery with explicit durable and direct receipts."""
 
-import json
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 
 import pyarrow.flight as flight
 
 from workflow_ipc.mailbox import Mailbox
 from workflow_ipc.messages import Envelope, canonical_json, decode, encode
+from workflow_ipc.receipts import Receipt, decode_receipt
 from workflow_ipc.security import (
     FlightClientSecurity,
     FlightServerSecurity,
@@ -15,11 +15,7 @@ from workflow_ipc.security import (
     connect_flight,
 )
 
-
-@dataclass(frozen=True)
-class Receipt:
-    message_id: str
-    durable: bool
+__all__ = ["MessageClient", "MessageServer", "Receipt"]
 
 
 class MessageServer(SecuredFlightServer):
@@ -89,10 +85,7 @@ class MessageClient:
         )
         if len(results) != 1:
             raise RuntimeError("Expected exactly one delivery receipt")
-        try:
-            receipt = Receipt(**json.loads(results[0].body.to_pybytes()))
-        except (ValueError, TypeError) as exc:
-            raise RuntimeError("Malformed delivery receipt") from exc
+        receipt = decode_receipt(results[0].body.to_pybytes())
         if receipt.message_id != message.message_id:
             raise RuntimeError("Receipt identity mismatch")
         return receipt

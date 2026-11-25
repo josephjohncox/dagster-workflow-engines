@@ -113,6 +113,11 @@ def test_concurrent_startup_migrates_once(durable_db):
     assert Mailbox(durable_db, "inbox").claim() is not None
 
 
+BASELINE_REQUEST = '{"payload":{"n":1},"queue":"dagster","workflow":"workflow"}'
+BASELINE_REQUEST_DIGEST = "b09ae9b6ebf43560a8077412ec0b0cd9434e6ab84a9b7a572441fcfc0b262d38"
+BASELINE_EXECUTION_ID = "dw-be24dc4a2b6b72badd8513454946ab8fc3c8647e952eb3ebca85cd5326e8a737"
+
+
 def test_baseline_rows_survive_upgrade(durable_db, tmp_path):
     create_baseline(durable_db)
     message = Envelope.json("event", "orders:1", {"n": 1}, message_id="message-1")
@@ -120,9 +125,13 @@ def test_baseline_rows_survive_upgrade(durable_db, tmp_path):
     digest = hashlib.sha256(body).hexdigest()
     engine = MemoryEngine()
     submission = Submission("workflow", {"n": 1}, queue="dagster")
-    request = asdict(submission)
-    binding_digest = fingerprint(request)
-    execution_id = "dw-" + fingerprint([engine.identity, "orders:1"])
+    # Literal bytes and identities written by the baseline release, not derived by
+    # the code under test.
+    request = BASELINE_REQUEST
+    binding_digest = BASELINE_REQUEST_DIGEST
+    execution_id = BASELINE_EXECUTION_ID
+    assert submission.canonical_request == request.encode()
+    assert submission.digest == binding_digest
     reply = Envelope.json(
         "workflow.reply.v1",
         message.submission_key,
@@ -149,7 +158,7 @@ def test_baseline_rows_survive_upgrade(durable_db, tmp_path):
                 "orders:1",
                 execution_id,
                 binding_digest,
-                canonical_json(request).decode(),
+                request,
                 "pending",
                 1,
             ),
@@ -168,7 +177,9 @@ def test_baseline_rows_survive_upgrade(durable_db, tmp_path):
     delivery = mailbox.claim()
     assert delivery is not None and delivery.message == message
     bindings = Bindings(durable_db)
-    assert bindings.reserve(engine.identity, "orders:1", request).execution_id == execution_id
+    reservation = bindings.reserve(engine.identity, "orders:1", submission)
+    assert reservation.execution.execution_id == execution_id
+    assert reservation.submission == submission
     handler = ControlHandler(Coordinator(engine, bindings), durable_db)
     assert handler(message) == reply
     assert engine.executions == {}

@@ -74,8 +74,6 @@ def main() -> None:
         dispatch_one(outbox, send, lease_seconds=float(os.environ.get("CRASH_LEASE_SECONDS", "60")))
         return
     if mode == "submit":
-        from dataclasses import asdict
-
         from dagster import DagsterInstance
         from dagster_workflow_engines.adapters import coordinator_from_config
         from dagster_workflow_engines.core import Submission
@@ -95,7 +93,7 @@ def main() -> None:
                     {
                         "key": key,
                         "request": request,
-                        "submission": asdict(submission),
+                        "submission": submission.to_wire(),
                     }
                 )
             )

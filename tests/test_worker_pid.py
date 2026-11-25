@@ -13,6 +13,7 @@ from dagster_workflow_engines.runtime import plan_tick, prepare_job, run_request
 
 from tests.crashlib import release
 from tests.liveness_job import linger_job
+from tests.results import result_object
 
 pytestmark = pytest.mark.integration
 
@@ -179,7 +180,10 @@ def test_killing_only_the_temporal_worker_pid_stops_its_step_child(tmp_path):
                 try:
                     wait_ready(tmp_path / "worker-b", "worker-ready", timeout=60)
                     assert (
-                        coordinator.wait(execution, timeout=90, interval=0.2)["status"] == "SUCCESS"
+                        result_object(coordinator.wait(execution, timeout=90, interval=0.2))[
+                            "status"
+                        ]
+                        == "SUCCESS"
                     )
                     successes = [
                         entry.dagster_event.step_key

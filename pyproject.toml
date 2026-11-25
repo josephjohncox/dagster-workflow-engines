@@ -49,3 +49,7 @@ markers = [
 
 [tool.ty.environment]
 python-version = "3.13"
+
+[tool.ty.src]
+# Expected-failing fixtures; tests/test_type_fixtures.py checks them individually.
+exclude = ["tests/type_fixtures/negative_*.py"]

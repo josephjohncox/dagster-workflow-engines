@@ -23,6 +23,8 @@ from dagster import DagsterInstance
 from dagster_workflow_engines.adapters import coordinator_from_config
 from dagster_workflow_engines.core import Submission
 
+from tests.results import result_object
+
 pytestmark = [pytest.mark.integration]
 
 TARGET_MODULE = """
@@ -285,12 +287,12 @@ def test_real_daemon_loss_preserves_dynamic_pushdown_and_reverse_wait(tmp_path, 
             os.killpg(daemon.pid, signal.SIGKILL)
             daemon.wait(timeout=10)
             (barriers / "release").touch()
-            result = coordinator.wait(parent, timeout=90, interval=0.2)
+            result = result_object(coordinator.wait(parent, timeout=90, interval=0.2))
             assert result["status"] == "SUCCESS"
             from dagster._core.instance.ref import InstanceRef
 
             with DagsterInstance.from_ref(InstanceRef.from_dir(str(home))) as instance:
-                run = instance.get_run_by_id(result["run_id"])
+                run = instance.get_run_by_id(str(result["run_id"]))
                 assert run is not None and run.is_success
                 events = [entry.dagster_event for entry in instance.all_logs(run.run_id)]
                 started = [

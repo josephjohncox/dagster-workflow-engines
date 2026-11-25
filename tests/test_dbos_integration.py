@@ -13,6 +13,7 @@ from workflow_ipc.database import Database
 
 from examples.jobs import dynamic_job, static_job
 from tests.handoff import check_step_handoff
+from tests.results import result_object
 
 pytestmark = [pytest.mark.integration, pytest.mark.dbos]
 
@@ -57,7 +58,9 @@ def test_dbos_pushdown_and_reattach(tmp_path, factory):
             execution = coordinator.submit(key, submission)
         reopened = Coordinator(engine, Bindings(Database(coordinator.bindings.database.url)))
         assert reopened.submit(key, submission) == execution
-        assert reopened.wait(execution, timeout=60, interval=0.1)["status"] == "SUCCESS"
+        assert (
+            result_object(reopened.wait(execution, timeout=60, interval=0.1))["status"] == "SUCCESS"
+        )
         assert reopened.reconcile() == {}
         if factory is static_job:
             check_step_handoff(tmp_path, overrides["run_launcher"]["config"])

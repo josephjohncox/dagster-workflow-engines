@@ -18,6 +18,28 @@ result = coordinator.wait(execution, timeout=3600)
 
 `submit` returns the same execution for identical input/key retries.
 `status`, `result`, `cancel`, and `reconcile` operate on that binding.
+
+The submission is frozen when `Submission(...)` is constructed. The payload must
+be a top-level `dict` of portable JSON: `None`, `bool`, `int`, finite `float`,
+`str`, `list`, and `dict` with `str` keys. Tuples, sets, bytes, other objects,
+`NaN`/`Infinity`, non-string keys, cycles and nesting deeper than 128 are
+rejected with `TypeError` or `ValueError` before anything is reserved or sent;
+nothing is silently converted. The submission copies the payload, so changing
+the dictionaries you passed in afterwards does not change the request, its
+fingerprint or what is sent. `Submission.payload` returns a new ordinary
+dictionary on each access, and the engine receives one built from the frozen
+bytes both on the first send and on recovery.
+
+Earlier releases accepted any `json.dumps`-encodable value, including tuples and
+integer keys, and silently re-encoded them. A binding that was already reserved
+is not rewritten: recovery replays it from its own stored request body under the
+execution ID recorded for it. Submitting a new request under such an old key
+compares the new request's digest with the stored one and can still raise
+`ConflictError`. The request layout stored and sent on the control wire is
+unchanged: the keys `workflow`, `payload` and `queue`.
+
+`Coordinator.result` and `wait` return whatever the engine returns for a
+foreign workflow; they are typed `object`, not JSON.
 `wait` is a blocking client/op helper: do not call it inside replayed workflow
 code. Use the backend's own durable wait primitives there.
 
@@ -76,6 +98,12 @@ worker's delivery. Use `retry(delivery, delay=...)` to release a failed attempt.
 
 `dispatch_one(outbox, client.send)` leases an outbox item, sends it, and
 acknowledges only a durable receiver receipt. A lost receipt causes redelivery.
+The receipt must be a `Receipt` for the same message ID whose `durable` is
+exactly `True`; a receipt that is direct, for another message, or merely truthy
+leaves the item queued for retry. This checks what the receiver reported over
+the authenticated channel. It does not prove that the receiver committed the
+message to disk. `MessageClient.send` decodes the two-field JSON receipt
+strictly and rejects any other shape.
 
 ### Direct receipt
 
