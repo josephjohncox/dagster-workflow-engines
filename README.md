@@ -154,6 +154,7 @@ The development `setup` task installs both extras.
 - [Arrow messaging and DataFusion interfaces](docs/interfaces.md)
 - [Execution design and recovery contract](docs/design.md)
 - [Protocol invariants and trust catalogue](docs/protocol-invariants.md)
+- [Type and proof verification](docs/verification.md)
 - [CI coverage and distribution checks](docs/ci.md)
 - [Domain vocabulary](CONTEXT.md)
 

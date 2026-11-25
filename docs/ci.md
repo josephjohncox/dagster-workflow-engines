@@ -1,18 +1,19 @@
 # Continuous integration
 
-`.github/workflows/ci.yml` defines three independent Ubuntu jobs. It runs on
+`.github/workflows/ci.yml` defines four independent Ubuntu jobs. It runs on
 `push`, `pull_request` and `workflow_dispatch`, with `permissions: contents: read`
 and a concurrency group that cancels obsolete runs of the same ref or pull request.
 Current execution results are in [GitHub Actions](https://github.com/josephjohncox/dagster-workflow-engines/actions/workflows/ci.yml).
 The workflow definition alone is not evidence of a passing run. Every command
 below uses a repository `mise` task, `uv` or `docker compose`, so it can be run locally.
 
-Actions are pinned to commit SHAs (tag commits verified through the GitHub API):
+Actions are pinned to commit SHAs (tag commits verified through the GitHub API; the `actions/setup-java` tag commit was read with `git ls-remote --tags` because the API rate limit was exhausted):
 
 | Action | Tag | Commit |
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `jdx/mise-action` | v5.3.0 | `924e7c586e33d7d4bae9c14e26c5d22e2beb6e78` |
+| `actions/setup-java` | v6.3.0 | `d1374f8ac74474200d16ef8ecee22c7ae7a51880` |
 
 Checkout does not persist credentials. Nothing is released, uploaded or signed.
 
@@ -22,6 +23,7 @@ Checkout does not persist credentials. Nothing is released, uploaded or signed.
 | --- | --- | --- |
 | `quality` | 30 min | `mise run setup`, `uv lock --check`, `mise run check`, `mise run build`, `mise run check:dist` |
 | `local-native` | 60 min | `mise run setup`, `mise run test:local` |
+| `verify` | 30 min | `mise run setup`, `mise run verify` with a Temurin 17 JDK; see [verification](verification.md) |
 | `postgres` | 45 min | `mise run setup`, `mise run dev:postgres`, `mise run test:postgres`, then always `docker compose down --volumes` |
 
 `mise run check` is lint, format check, `ty` and the unit tests

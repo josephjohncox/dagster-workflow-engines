@@ -34,6 +34,7 @@ from workflow_ipc.publications import (
     lock_artifact_publication,
     release_in_transaction,
 )
+from workflow_ipc.retirement_policy import pending_retirable, published_retirable
 
 __all__ = [
     "ARTIFACT_LOCK",
@@ -587,27 +588,31 @@ def _classify_files(
         published = _PUBLISHED_NAME.fullmatch(name)
         if published:
             digest = name.split(".", 1)[0]
+            horizon = policy.orphan_artifact_min_age
             # Unmanaged files are not collectable. Another database or an opaque
             # history may still reference them, and age does not prove otherwise.
-            if (
-                digest not in managed
-                or digest in pinned
-                or digest in protected
-                or name in active_leases
-                or policy.orphan_artifact_min_age is None
-                or blocked
+            if published_retirable(
+                managed=digest in managed,
+                pinned=digest in pinned,
+                referenced=digest in protected,
+                active_lease=name in active_leases,
+                horizon_enabled=horizon is not None,
+                aged=horizon is not None and age >= horizon,
+                blocked=bool(blocked),
             ):
-                preserved.append(name)
-                continue
-            if age >= policy.orphan_artifact_min_age:
                 deletions.append(name)
             else:
                 preserved.append(name)
             continue
         if name.startswith(".pending-"):
-            if name in active_leases or blocked or policy.pending_artifact_min_age is None:
-                preserved.append(name)
-            elif name in expired_leases and age >= policy.pending_artifact_min_age:
+            horizon = policy.pending_artifact_min_age
+            if pending_retirable(
+                active_lease=name in active_leases,
+                expired_lease=name in expired_leases,
+                horizon_enabled=horizon is not None,
+                aged=horizon is not None and age >= horizon,
+                blocked=bool(blocked),
+            ):
                 pending.append(name)
             else:
                 preserved.append(name)

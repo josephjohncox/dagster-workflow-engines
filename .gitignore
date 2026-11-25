@@ -16,3 +16,5 @@ build/
 .codebase-index/
 .dagster/
 .state/
+.mypy_cache_strict/
+.verify/

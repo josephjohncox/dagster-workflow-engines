@@ -62,3 +62,31 @@ depends = ["lint", "format:check", "typecheck", "test"]
 [tasks."check:dist"]
 description = "Verify built distributions (run after build): wheel and sdist, license, metadata, typing marker, dependencies"
 run = "python scripts/check_distributions.py dist LICENSE"
+
+[tasks."verify:setup"]
+description = "Install the hash-pinned Nagini verifier into .verify/nagini, separate from the project environment"
+run = [
+  "test -x .verify/nagini/bin/python || uv venv --python 3.13 .verify/nagini",
+  "uv pip install --python .verify/nagini/bin/python --require-hashes --no-deps -r verification/nagini.lock.txt",
+]
+
+[tasks."verify:types"]
+description = "Type-check the project, then require the negative type fixtures to fail with their marked diagnostics"
+run = [
+  "uv run --locked ty check",
+  "uv run --locked pytest tests/test_type_fixtures.py -q",
+]
+
+[tasks."verify:proofs"]
+description = "Verify the retirement policy with Nagini, require every semantic mutant to be rejected, and check the packaged bytes (needs JDK 17; set JAVA_HOME)"
+depends = ["verify:setup"]
+run = [
+  "rm -rf .verify/dist",
+  "uv build --package workflow-ipc --wheel --out-dir .verify/dist",
+  "python scripts/verify_proofs.py --dist .verify/dist",
+  "uv run --locked pytest tests/test_retirement_policy.py tests/test_verify_proofs.py -q",
+]
+
+[tasks.verify]
+description = "Run verify:types and verify:proofs"
+depends = ["verify:types", "verify:proofs"]

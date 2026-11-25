@@ -52,3 +52,4 @@ freshness or exactly-once effects; those rows are listed under *Trusted*.
   not a security boundary against code in the same process.
 - Artifact lifecycle capabilities (staged, provisionally published, committed
   retirement) are not yet separate types; see `docs/artifact-authority.md`.
+- Retirement classification (`retirement_policy.py`) is proved over its observed-fact inputs only; see [verification](verification.md).
