@@ -223,6 +223,14 @@ class DataFusionRunner:
                     "SELECT result FROM datafusion_checkpoints WHERE submission_key=?",
                     (submission_key,),
                 ).fetchone()
+                if not updated.rowcount and retain_history:
+                    # This call lost the race and returns the winner's result, which
+                    # the winner may have recorded without any history pin for this
+                    # scope. Pin the returned result, not this call's own output,
+                    # under the locks already held.
+                    self._pin_history_in_transaction(
+                        tx, submission_key, _checkpoint_ref(row[0]), history_scope
+                    )
         finally:
             staged.path.unlink(missing_ok=True)
         fault_point("after_checkpoint_commit")
@@ -237,20 +245,30 @@ class DataFusionRunner:
         with exclusive_root(self.artifacts.root), self.database.transaction() as tx:
             lock_artifact_publication(tx)
             recheck_root(tx, self.artifacts.root, adopt=True)
-            existing = tx.execute(
-                "SELECT format, unlinked_at FROM artifact_objects WHERE digest=?",
-                (result.sha256,),
-            ).fetchone()
-            if existing is not None and existing[1] is not None:
+            self._pin_history_in_transaction(tx, submission_key, result, history_scope)
+
+    def _pin_history_in_transaction(
+        self,
+        tx: Session,
+        submission_key: str,
+        result: ArtifactRef,
+        history_scope: str | None,
+    ) -> None:
+        """Caller holds the root lock, the publication lock and a rechecked root."""
+        existing = tx.execute(
+            "SELECT format, unlinked_at FROM artifact_objects WHERE digest=?",
+            (result.sha256,),
+        ).fetchone()
+        if existing is not None and existing[1] is not None:
+            raise ValueError("Cannot pin a digest whose bytes were already unlinked")
+        if existing is None:
+            if not regular_file(self.artifacts.root / f"{result.sha256}.{result.format}"):
                 raise ValueError("Cannot pin a digest whose bytes were already unlinked")
-            if existing is None:
-                if not regular_file(self.artifacts.root / f"{result.sha256}.{result.format}"):
-                    raise ValueError("Cannot pin a digest whose bytes were already unlinked")
-                register_published(tx, result.sha256, result.format)
-                pin_in_transaction(tx, result.sha256, legacy_holder(result.sha256), opaque=True)
-            pin_in_transaction(
-                tx, result.sha256, history_holder(submission_key, history_scope), opaque=True
-            )
+            register_published(tx, result.sha256, result.format)
+            pin_in_transaction(tx, result.sha256, legacy_holder(result.sha256), opaque=True)
+        pin_in_transaction(
+            tx, result.sha256, history_holder(submission_key, history_scope), opaque=True
+        )
 
     def run_request(
         self,
