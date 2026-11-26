@@ -35,6 +35,7 @@ from workflow_ipc.publications import (
     release_in_transaction,
 )
 from workflow_ipc.retirement_policy import pending_retirable, published_retirable
+from workflow_ipc.retirement_steps import RetiredEntryPort, finish_entry
 
 __all__ = [
     "ARTIFACT_LOCK",
@@ -304,18 +305,7 @@ def finish_retired_artifacts(
             ORDER BY digest"""
         ).fetchall()
         for digest, fmt in rows:
-            if _digest_still_live(tx, str(digest), protected, moment):
-                tx.execute(
-                    """UPDATE artifact_objects
-                    SET state='published', retired_at=NULL, unlinked_at=NULL
-                    WHERE digest=?""",
-                    (digest,),
-                )
-                continue
-            name = f"{digest}.{fmt}"
-            if _entry_kind(root, name) == "file":
-                _unlink_all(root, (name,))
-                removed.append(name)
+            finish_entry(_RetiredEntry(tx, root, str(digest), str(fmt), protected, moment, removed))
         leases = tx.execute(
             "SELECT name FROM artifact_leases WHERE retired=1 ORDER BY name"
         ).fetchall()
@@ -329,6 +319,62 @@ def finish_retired_artifacts(
                 (pending_name,),
             )
     return tuple(removed)
+
+
+class _RetiredEntry(RetiredEntryPort):
+    """One retired row, selected under the root lock and open transaction.
+
+    The verified ``finish_entry`` decides the order: recheck, then revert a live
+    digest or remove the bytes of a clear one. Each method checks the stage its
+    contract assumes and moves ``stage`` only after its effect succeeded.
+    """
+
+    def __init__(
+        self,
+        tx: Session,
+        root: Path,
+        digest: str,
+        fmt: str,
+        protected: set[str],
+        now: float,
+        removed: list[str],
+    ) -> None:
+        super().__init__()
+        self._tx = tx
+        self._root = root
+        self._digest = digest
+        self._fmt = fmt
+        self._protected = protected
+        self._now = now
+        self._removed = removed
+
+    def _require(self, stage: int) -> None:
+        if self.stage != stage:
+            raise RuntimeError(f"Retired entry step is out of order at stage {self.stage}")
+
+    def recheck_live(self) -> bool:
+        self._require(0)
+        live = _digest_still_live(self._tx, self._digest, self._protected, self._now)
+        self.stage = 1 if live else 2
+        return live
+
+    def revert(self) -> None:
+        self._require(1)
+        self._tx.execute(
+            """UPDATE artifact_objects
+            SET state='published', retired_at=NULL, unlinked_at=NULL
+            WHERE digest=?""",
+            (self._digest,),
+        )
+        self.stage = 3
+
+    def unlink(self) -> None:
+        self._require(2)
+        name = f"{self._digest}.{self._fmt}"
+        if _entry_kind(self._root, name) == "file":
+            _unlink_all(self._root, (name,))
+            self._removed.append(name)
+        self.stage = 4
 
 
 def _real_directory(root: Path) -> Path:

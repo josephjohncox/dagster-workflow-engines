@@ -51,5 +51,6 @@ freshness or exactly-once effects; those rows are listed under *Trusted*.
   authenticate a value read from a database or SDK, and a private constructor is
   not a security boundary against code in the same process.
 - Artifact lifecycle capabilities (staged, provisionally published, committed
-  retirement) are not yet separate types; see `docs/artifact-authority.md`.
-- Retirement classification (`retirement_policy.py`) is proved over its observed-fact inputs only; see [verification](verification.md).
+  retirement) are not separate types; the unlink step is ordered by a verified
+  function over a port, not by a type. See `docs/artifact-authority.md`.
+- Proved with Nagini, over port contracts and observed facts only (see [verification](verification.md)): retirement classification, the outbox dispatch order and receipt gate, reservation settlement and delivery order, and the recheck-then-unlink order. The lease-completion SQL and the recheck predicate are tested, not proved.

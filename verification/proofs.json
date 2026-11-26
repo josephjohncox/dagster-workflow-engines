@@ -237,6 +237,59 @@
           "diagnostic": "Postcondition of deliver might not hold. Assertion port.stage == 2 might not hold."
         }
       ]
+    },
+    {
+      "name": "retirement-recheck-unlink",
+      "root": "packages/workflow-ipc/src",
+      "file": "workflow_ipc/retirement_steps.py",
+      "functions": [
+        "finish_entry"
+      ],
+      "ports": [
+        "RetiredEntryPort"
+      ],
+      "call_sites": [
+        {
+          "file": "workflow_ipc/retention.py",
+          "function": "finish_retired_artifacts",
+          "imports": "workflow_ipc.retirement_steps",
+          "calls": [
+            "finish_entry"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "finish: unlink without a recheck",
+          "old": "    if port.recheck_live():\n        port.revert()\n    else:\n        port.unlink()\n",
+          "new": "    port.unlink()\n",
+          "diagnostic": "The precondition of method unlink might not hold. Assertion self.stage == 2 might not hold."
+        },
+        {
+          "name": "finish: unlink a digest the recheck found live",
+          "old": "    if port.recheck_live():\n        port.revert()\n    else:\n        port.unlink()\n",
+          "new": "    if port.recheck_live():\n        port.unlink()\n    else:\n        port.revert()\n",
+          "diagnostic": "The precondition of method unlink might not hold. Assertion self.stage == 2 might not hold."
+        },
+        {
+          "name": "finish: unlink whatever the recheck found",
+          "old": "    if port.recheck_live():\n        port.revert()\n    else:\n        port.unlink()\n",
+          "new": "    port.recheck_live()\n    port.unlink()\n",
+          "diagnostic": "The precondition of method unlink might not hold. Assertion self.stage == 2 might not hold."
+        },
+        {
+          "name": "finish: revert a digest the recheck found clear",
+          "old": "    if port.recheck_live():\n        port.revert()\n    else:\n        port.unlink()\n",
+          "new": "    if port.recheck_live():\n        port.revert()\n    else:\n        port.revert()\n",
+          "diagnostic": "The precondition of method revert might not hold. Assertion self.stage == 1 might not hold."
+        },
+        {
+          "name": "finish: do nothing after the recheck",
+          "old": "        port.revert()\n    else:\n        port.unlink()\n",
+          "new": "        pass\n    else:\n        pass\n",
+          "diagnostic": "Postcondition of finish_entry might not hold."
+        }
+      ]
     }
   ]
 }

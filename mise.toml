@@ -85,7 +85,7 @@ run = [
   "uv build --all-packages --wheel --out-dir .verify/dist",
   "python scripts/verify_proofs.py --dist .verify/dist",
   "uv run --locked python scripts/check_sql_mutants.py",
-  "uv run --locked pytest tests/test_retirement_policy.py tests/test_outbox_protocol.py tests/test_reservation_protocol.py tests/test_verify_proofs.py -q",
+  "uv run --locked pytest tests/test_retirement_policy.py tests/test_outbox_protocol.py tests/test_reservation_protocol.py tests/test_retirement_steps.py tests/test_history_pin_race.py tests/test_verify_proofs.py -q",
 ]
 
 [tasks.verify]
