@@ -5,14 +5,20 @@
       "name": "retirement-classification",
       "root": "packages/workflow-ipc/src",
       "file": "workflow_ipc/retirement_policy.py",
-      "functions": ["published_retirable", "pending_retirable"],
+      "functions": [
+        "published_retirable",
+        "pending_retirable"
+      ],
       "ports": [],
       "call_sites": [
         {
           "file": "workflow_ipc/retention.py",
           "function": "_classify_files",
           "imports": "workflow_ipc.retirement_policy",
-          "calls": ["published_retirable", "pending_retirable"]
+          "calls": [
+            "published_retirable",
+            "pending_retirable"
+          ]
         }
       ],
       "mutants": [
@@ -88,20 +94,29 @@
       "name": "outbox-dispatch",
       "root": "packages/workflow-ipc/src",
       "file": "workflow_ipc/outbox_protocol.py",
-      "functions": ["receipt_acceptable", "dispatch"],
-      "ports": ["OutboxPort"],
+      "functions": [
+        "receipt_acceptable",
+        "dispatch"
+      ],
+      "ports": [
+        "OutboxPort"
+      ],
       "call_sites": [
         {
           "file": "workflow_ipc/mailbox.py",
           "function": "dispatch_one",
           "imports": "workflow_ipc.outbox_protocol",
-          "calls": ["dispatch"]
+          "calls": [
+            "dispatch"
+          ]
         },
         {
           "file": "workflow_ipc/receipts.py",
           "function": "require_durable",
           "imports": "workflow_ipc.outbox_protocol",
-          "calls": ["receipt_acceptable"]
+          "calls": [
+            "receipt_acceptable"
+          ]
         }
       ],
       "mutants": [
@@ -152,6 +167,74 @@
           "old": "    return durable_is_true\n",
           "new": "    return False\n",
           "diagnostic": "Postcondition of receipt_acceptable might not hold."
+        }
+      ]
+    },
+    {
+      "name": "reservation-delivery",
+      "root": "packages/dagster-workflow-engines/src",
+      "file": "dagster_workflow_engines/reservation_protocol.py",
+      "functions": [
+        "settle_reservation",
+        "deliver"
+      ],
+      "ports": [
+        "DeliveryPort"
+      ],
+      "call_sites": [
+        {
+          "file": "dagster_workflow_engines/core.py",
+          "function": "reserve",
+          "imports": "dagster_workflow_engines.reservation_protocol",
+          "calls": [
+            "settle_reservation"
+          ]
+        },
+        {
+          "file": "dagster_workflow_engines/core.py",
+          "function": "_deliver",
+          "imports": "dagster_workflow_engines.reservation_protocol",
+          "calls": [
+            "deliver"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "settle: return the derived ID instead of the stored one",
+          "old": "    return stored_id\n",
+          "new": "    return derived_id\n",
+          "diagnostic": "Postcondition of settle_reservation might not hold. Assertion ResultT(str) == stored_id might not hold."
+        },
+        {
+          "name": "settle: accept a different digest",
+          "old": "    if stored_digest != digest:\n        raise DigestMismatch()\n",
+          "new": "",
+          "diagnostic": "Postcondition of settle_reservation might not hold. Assertion stored_digest == digest might not hold."
+        },
+        {
+          "name": "deliver: record before the engine call",
+          "old": "        port.send()\n        port.record()\n",
+          "new": "        port.record()\n        port.send()\n",
+          "diagnostic": "The precondition of method record might not hold. Assertion self.stage == 1 might not hold."
+        },
+        {
+          "name": "deliver: record without an engine call",
+          "old": "        port.send()\n        port.record()\n",
+          "new": "        port.record()\n",
+          "diagnostic": "The precondition of method record might not hold. Assertion self.stage == 1 might not hold."
+        },
+        {
+          "name": "deliver: send again when already recorded",
+          "old": "    if not port.recorded():\n        port.send()\n        port.record()\n",
+          "new": "    port.send()\n    port.record()\n",
+          "diagnostic": "The precondition of method send might not hold. Assertion self.stage == 0 might not hold."
+        },
+        {
+          "name": "deliver: never record",
+          "old": "        port.send()\n        port.record()\n",
+          "new": "        port.send()\n",
+          "diagnostic": "Postcondition of deliver might not hold. Assertion port.stage == 2 might not hold."
         }
       ]
     }

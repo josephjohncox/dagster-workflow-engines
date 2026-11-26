@@ -19,6 +19,12 @@ from dagster_workflow_engines.identity import (
     execution_id_for,
     submission_key,
 )
+from dagster_workflow_engines.reservation_protocol import (
+    DeliveryPort,
+    DigestMismatch,
+    deliver,
+    settle_reservation,
+)
 from dagster_workflow_engines.submission import Submission
 
 __all__ = [
@@ -151,11 +157,20 @@ class Bindings:
                 WHERE engine=? AND submission_key=?""",
                 (identity, caller_key),
             ).fetchone()
-            if row[1] != digest:
+            # The first stored ID wins and a different request is refused; see
+            # reservation_protocol.settle_reservation, which Nagini verifies.
+            try:
+                settled = settle_reservation(
+                    execution_id(row[0]),
+                    str(row[1]),
+                    execution_id_for(identity, caller_key),
+                    digest,
+                )
+            except DigestMismatch:
                 raise ConflictError(
                     "Submission key reused with different workflow, queue, or input"
-                )
-        return Reservation(Execution(identity, caller_key, execution_id(row[0])), submission)
+                ) from None
+        return Reservation(Execution(identity, caller_key, execution_id(settled)), submission)
 
     def pending(self, engine: str) -> list[Reservation]:
         """Unfinished bindings, each replayed from its own stored request body."""
@@ -239,6 +254,44 @@ class Bindings:
             )
 
 
+class _ReservedDelivery(DeliveryPort):
+    """The verified ``DeliveryPort`` over a real engine and the stored ``submitted`` bit.
+
+    Each method checks the stage its contract assumes and moves ``stage`` only
+    after its effect succeeded.
+    """
+
+    def __init__(self, engine: Engine, bindings: Bindings, reservation: Reservation) -> None:
+        super().__init__()
+        self._engine = engine
+        self._bindings = bindings
+        self._reservation = reservation
+        # The one read of the stored bit; a recorded reservation starts at stage 2.
+        if bindings.submitted(reservation.execution):
+            self.stage = 2
+
+    def _require(self, *stages: int) -> None:
+        if self.stage not in stages:
+            raise RuntimeError(f"Delivery step is out of order at stage {self.stage}")
+
+    def recorded(self) -> bool:
+        self._require(0, 2)
+        return self.stage == 2
+
+    def send(self) -> None:
+        self._require(0)
+        execution = self._reservation.execution
+        self._engine.submit(execution.execution_id, self._reservation.submission)
+        # Engine acceptance and the local submitted bit are different commits.
+        fault_point("after_engine_accept_before_local_record")
+        self.stage = 1
+
+    def record(self) -> None:
+        self._require(1)
+        self._bindings.submitted(self._reservation.execution, mark=True)
+        self.stage = 2
+
+
 class Coordinator:
     def __init__(self, engine: Engine, bindings: Bindings):
         self.engine = engine
@@ -252,16 +305,12 @@ class Coordinator:
     def _deliver(self, reservation: Reservation) -> Execution:
         """Send a reserved request unless this system already saw a send return.
 
-        The local mark follows the engine call, so it is never written for a send
-        that did not return.
+        The order is ``reservation_protocol.deliver``, which Nagini verifies: the
+        local mark follows an engine call that returned, and is never written for
+        a send that did not.
         """
-        execution = reservation.execution
-        if not self.bindings.submitted(execution):
-            self.engine.submit(execution.execution_id, reservation.submission)
-            # Engine acceptance and the local submitted bit are different commits.
-            fault_point("after_engine_accept_before_local_record")
-            self.bindings.submitted(execution, mark=True)
-        return execution
+        deliver(_ReservedDelivery(self.engine, self.bindings, reservation))
+        return reservation.execution
 
     def status(self, execution: Execution) -> Status:
         self._check(execution)
