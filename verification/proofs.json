@@ -87,6 +87,18 @@
           "old": "    return expired_lease and aged\n",
           "new": "    return False\n",
           "diagnostic": "Postcondition of pending_retirable might not hold."
+        },
+        {
+          "name": "published: retire without an enabled horizon",
+          "old": "if not managed or pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "new": "if not managed or pinned or referenced or active_lease or blocked:",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), horizon_enabled) might not hold."
+        },
+        {
+          "name": "pending: retire without an enabled horizon",
+          "old": "if active_lease or blocked or not horizon_enabled:",
+          "new": "if active_lease or blocked:",
+          "diagnostic": "Postcondition of pending_retirable might not hold. Assertion Implies(Result(), horizon_enabled) might not hold."
         }
       ]
     },

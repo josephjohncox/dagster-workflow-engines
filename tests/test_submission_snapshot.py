@@ -3,7 +3,6 @@
 import copy
 import hashlib
 import json
-import pickle
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -174,20 +173,75 @@ def test_nonportable_payloads_are_rejected_before_any_effect(tmp_path, payload, 
     assert engine.executions == {}
 
 
-def test_cycles_and_excess_depth_are_rejected():
+def test_cycles_are_rejected_and_shared_references_are_not_cycles():
     loop: dict = {}
     loop["self"] = loop
     with pytest.raises(ValueError, match="cycles"):
         Submission("work", loop)
-    nested: dict = {}
-    cursor = nested
-    for _ in range(200):
-        cursor["x"] = {}
-        cursor = cursor["x"]
-    with pytest.raises(ValueError, match="deeper"):
-        Submission("work", nested)
+    other: list = []
+    other.append(other)
+    with pytest.raises(ValueError, match="cycles"):
+        Submission("work", {"a": other})
     shared = [1]
     assert Submission("work", {"a": shared, "b": shared}).payload == {"a": [1], "b": [1]}
+
+
+@pytest.mark.parametrize("depth", [1, 128, 400])
+def test_nesting_is_not_budgeted_beyond_what_json_itself_allows(depth):
+    nested: object = [1]
+    for _ in range(depth):
+        nested = [nested]
+    submission = Submission("work", {"deep": nested})
+    assert json.loads(submission.canonical_request)["payload"]["deep"] == nested
+    assert submission.payload == {"deep": nested}
+
+
+def test_a_legacy_row_nested_128_deep_is_replayed_with_its_recorded_identity(tmp_path):
+    body = (
+        '{"payload":{"deep":' + "[" * 128 + "]" * 128 + '},"queue":"dagster","workflow":"workflow"}'
+    )
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    engine = MemoryEngine()
+    sent = []
+    original_submit = engine.submit
+
+    def recording_submit(execution_id, submission):
+        sent.append((execution_id, submission.payload))
+        original_submit(execution_id, submission)
+
+    engine.submit = recording_submit
+    bindings = Bindings(Database(f"sqlite:///{tmp_path}/b.db"))
+    with bindings.database.transaction() as tx:
+        tx.execute(
+            """INSERT INTO workflow_bindings
+            (engine, submission_key, execution_id, digest, request, state, submitted)
+            VALUES (?, 'deep:1', 'recorded-deep', ?, ?, 'pending', 0)""",
+            (engine.identity, digest, body),
+        )
+    ordinary = Coordinator(engine, bindings)
+    ordinary.submit("ordinary:1", Submission("workflow", {"n": 1}))
+    bindings.reserve(engine.identity, "later:1", Submission("workflow", {"n": 2}))
+    outcomes = Coordinator(engine, bindings).reconcile()
+    assert set(outcomes) == {"deep:1", "later:1", "ordinary:1"}
+    assert [eid for eid, _ in sent if eid == "recorded-deep"] == ["recorded-deep"]
+    payload = dict(sent)["recorded-deep"]
+    assert json.dumps(payload, separators=(",", ":")) == '{"deep":' + "[" * 128 + "]" * 128 + "}"
+    assert stored(bindings, "deep:1")[:3] == ("recorded-deep", digest, body)
+    # A fresh request of the same value has the same bytes, so it reattaches.
+    fresh = Submission("workflow", payload)
+    assert fresh.digest == digest
+    assert bindings.reserve(engine.identity, "deep:1", fresh).execution.execution_id == (
+        "recorded-deep"
+    )
+
+
+def test_a_legacy_submission_keeps_its_recorded_bytes_through_copy_and_pickle():
+    legacy = Submission.from_persisted(LEGACY_BODY)
+    assert legacy.digest == LEGACY_DIGEST
+    rebuild, arguments = legacy.__reduce__()  # what pickle and copy call
+    for clone in (copy.copy(legacy), copy.deepcopy(legacy), rebuild(*arguments)):
+        assert clone == legacy and clone.digest == LEGACY_DIGEST
+        assert clone.canonical_request == LEGACY_BODY.encode()
 
 
 def test_submission_is_frozen_hashable_and_copyable():
@@ -197,11 +251,8 @@ def test_submission_is_frozen_hashable_and_copyable():
     with pytest.raises(FrozenInstanceError):
         del submission.queue
     assert hash(submission) == hash(Submission("work", {"n": [1]}))
-    for clone in (
-        copy.copy(submission),
-        copy.deepcopy(submission),
-        pickle.loads(pickle.dumps(submission)),
-    ):
+    rebuild, arguments = submission.__reduce__()
+    for clone in (copy.copy(submission), copy.deepcopy(submission), rebuild(*arguments)):
         assert clone == submission and clone.digest == submission.digest
     assert Submission("work", {"n": [1]}) != Submission("work", {"n": [2]})
     assert Submission("work", {}, "a") != Submission("work", {}, "b")

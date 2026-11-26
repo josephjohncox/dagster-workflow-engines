@@ -22,13 +22,15 @@ result = coordinator.wait(execution, timeout=3600)
 The submission is frozen when `Submission(...)` is constructed. The payload must
 be a top-level `dict` of portable JSON: `None`, `bool`, `int`, finite `float`,
 `str`, `list`, and `dict` with `str` keys. Tuples, sets, bytes, other objects,
-`NaN`/`Infinity`, non-string keys, cycles and nesting deeper than 128 are
-rejected with `TypeError` or `ValueError` before anything is reserved or sent;
+`NaN`/`Infinity`, non-string keys, `str`/`int` subclasses (for example
+`StrEnum`) and cycles are rejected with `TypeError` or `ValueError` before anything is reserved or sent;
 nothing is silently converted. The submission copies the payload, so changing
 the dictionaries you passed in afterwards does not change the request, its
 fingerprint or what is sent. `Submission.payload` returns a new ordinary
 dictionary on each access, and the engine receives one built from the frozen
-bytes both on the first send and on recovery.
+bytes both on the first send and on recovery. Nesting has no separate limit; only
+Python's JSON encoder limits it, as before. Object keys reach the engine in
+sorted order rather than insertion order, which recovery already did.
 
 Earlier releases accepted any `json.dumps`-encodable value, including tuples and
 integer keys, and silently re-encoded them. A binding that was already reserved
@@ -40,6 +42,16 @@ unchanged: the keys `workflow`, `payload` and `queue`.
 
 `Coordinator.result` and `wait` return whatever the engine returns for a
 foreign workflow; they are typed `object`, not JSON.
+
+Python API changes for callers that used the internals: `Submission` is a frozen
+class, not a dataclass, so `dataclasses.asdict`, `replace` and `fields` do not
+apply to it (use `to_wire()` and the constructor). `Bindings.reserve(engine, key,
+submission)` takes a `Submission` and returns a `Reservation` (an `Execution` plus
+the submission) instead of taking a request dict and returning an `Execution`.
+`Bindings.pending` returns `Reservation` objects. `dagster-workflow-engines` now
+imports `workflow_ipc.proof_annotations` and `workflow_ipc.receipts`, so it needs
+the matching `workflow-ipc`; both packages are still versioned 0.1.0, so a version
+and dependency-floor bump belongs to the release decision.
 `wait` is a blocking client/op helper: do not call it inside replayed workflow
 code. Use the backend's own durable wait primitives there.
 

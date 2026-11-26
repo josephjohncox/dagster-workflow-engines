@@ -20,9 +20,9 @@ and semantic mutants in `verification/proofs.json`; the runner reads that file.
 | Target | Verified symbols | Production call site | What is proved |
 | --- | --- | --- | --- |
 | `retirement-classification` | `published_retirable`, `pending_retirable` in `workflow_ipc/retirement_policy.py` | `retention._classify_files` | A name is retired only if every guard holds (managed, not pinned, not referenced, no active lease, enabled and satisfied horizon, no legacy block; for pending names an expired recorded lease), and is retired whenever they all hold. |
-| `outbox-dispatch` | `dispatch`, `receipt_acceptable` in `workflow_ipc/outbox_protocol.py` | `mailbox.dispatch_one`, `receipts.require_durable` | `ack` is called only after `confirm` (the receipt check) returned, never after an exception; a failure of `send` or `confirm` calls `retry` before the exception leaves, unless the release itself fails; a send result is accepted only if it is a `Receipt`, for this message, with `durable` exactly true, and is accepted whenever all three hold. |
+| `outbox-dispatch` | `dispatch`, `receipt_acceptable` in `workflow_ipc/outbox_protocol.py` | `mailbox.dispatch_one`, `receipts.require_durable` | `ack` is called only after `confirm` (the receipt check) returned, never after an exception; a failure of `send` or `confirm` calls `retry` before the exception leaves, unless the release itself fails; a send result is accepted only if it is a `Receipt`, for this message, with `durable` exactly true, and is accepted whenever all three hold. This covers `dispatch_one`; a caller that acknowledges a delivery with `Mailbox.ack` directly is outside it. |
 | `reservation-delivery` | `settle_reservation`, `deliver` in `dagster_workflow_engines/reservation_protocol.py` | `Bindings.reserve`, `Coordinator._deliver` | A read-back row with another digest is refused and the ID stored first is returned, not the derived one. A reservation recorded as sent is not sent again; the local record follows an engine call that returned; no record without one. |
-| `retirement-recheck-unlink` | `finish_entry` in `workflow_ipc/retirement_steps.py` | `retention.finish_retired_artifacts` | Bytes are removed only after a recheck that found the digest clear, and a digest found live is only reverted to published. |
+| `retirement-recheck-unlink` | `finish_entry` in `workflow_ipc/retirement_steps.py` | `retention.finish_retired_artifacts` | `unlink` is invoked only after a recheck that found the digest clear, and a digest found live is only reverted to published. Stage 4 means the unlink step returned: a missing or unsafe file is a no-op there, so it is not a claim that bytes were removed or that the recheck predicate is complete. |
 
 There is no `Requires(False)`, `Assume` or `Refute`; the runner rejects them.
 Input combinations are unrestricted for the two decision functions, and the
@@ -50,6 +50,17 @@ durability is trusted. `deliver` does not prove the engine received the request:
 stage 0 after a failure means only that no engine call returned here. And
 `finish_entry` takes the recheck predicate (`_digest_still_live`) as given.
 
+## Gate behaviour
+
+The runner accepts a proof only if Nagini exits 0, writes nothing to stderr, and its
+complete stdout is exactly `Verification successful` followed by
+`Verification took N seconds.`; a success banner followed by `UNKNOWN`, skipped
+obligations, warnings or errors fails. It also checks that the installed
+`z3-solver` and the `z3` executable match the lock's pin for this architecture
+(4.16.0.0 on arm64/aarch64, 4.8.7.0 elsewhere). Linkage is by name: it shows the
+production function imports and calls the proved symbol, and the runtime
+patch-and-observe tests show the call is reached.
+
 ## Tested, not proved
 
 `Mailbox._finish` stays one atomic `UPDATE ... WHERE token=? AND done=0 AND
@@ -59,7 +70,10 @@ deadline, or accept the deadline instant, and requires
 `tests/test_receipts.py::test_lease_is_stale_exactly_at_its_deadline` to fail each
 time while the unmodified copy passes. That test covers a lease that expired
 unreplaced and a stale holder after a reclaim separately. The deadline is read
-before the transaction, so no exact freshness at commit is claimed.
+before the transaction, so no exact freshness at commit is claimed. The `done=0`
+predicate is redundant with the token (acknowledging clears the token) and no test can
+detect its removal, so it is not mutated. The SQL mutants run on SQLite unless
+`POSTGRES_TEST_DATABASE_URL` is set; set it to run them on PostgreSQL as well.
 
 ## Mutants
 

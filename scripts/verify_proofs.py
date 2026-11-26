@@ -10,6 +10,7 @@ import argparse
 import ast
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -23,7 +24,14 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "verification" / "proofs.json"
 JAVA_MAJOR = 17
 PINNED = {"nagini": "1.3.1", "mypy": "1.5.0", "jpype1": "1.7.1"}
-FORBIDDEN_IN_SUCCESS = re.compile(r"might not hold|error|unknown|timeout|traceback", re.I)
+# The complete stdout of a successful run, and nothing else: a banner followed by any
+# further finding (UNKNOWN, skipped, an error) is not a proof.
+SUCCESS_OUTPUT = re.compile(
+    r"Verification successful\nVerification took [0-9]+(\.[0-9]+)? seconds\.\n?"
+)
+# The z3-solver pin in verification/nagini.lock.txt, by Nagini's own platform marker.
+Z3_ARM = ("4.16.0.0", "Z3 version 4.16.0")
+Z3_OTHER = ("4.8.7.0", "Z3 version 4.8.7")
 NOT_A_PROOF_FAILURE = re.compile(
     r"Translation failed|Type error|Traceback|ModuleNotFoundError|SyntaxError|Java|JVM"
 )
@@ -100,6 +108,12 @@ def check_tools(env_dir: Path) -> Tools:
     z3_version = subprocess.run([str(z3), "--version"], capture_output=True, text=True, check=False)
     if z3_version.returncode != 0:
         raise Failure("The pinned z3 executable does not run")
+    package, banner = Z3_ARM if platform.machine().lower() in {"arm64", "aarch64"} else Z3_OTHER
+    if info["dist"]["z3-solver"] != package or not z3_version.stdout.startswith(banner):
+        raise Failure(
+            f"z3-solver must be {package} on this platform, found {info['dist']['z3-solver']} "
+            f"({z3_version.stdout.strip()})"
+        )
     print(
         f"tools: nagini {info['dist']['nagini']}, mypy {info['dist']['mypy']}, "
         f"jpype1 {info['dist']['jpype1']}, z3-solver {info['dist']['z3-solver']} "
@@ -136,10 +150,8 @@ def check_positive(tools: Tools, target: dict, roots: list[Path], timeout: float
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     if (
         result.returncode != 0
-        or not lines
-        or lines[0] != "Verification successful"
-        or FORBIDDEN_IN_SUCCESS.search(lines[0])
         or result.stderr.strip()
+        or not SUCCESS_OUTPUT.fullmatch(result.stdout)
     ):
         raise Failure(
             f"{target['name']} did not verify:\n" + result.stdout[-2000:] + result.stderr[-2000:]

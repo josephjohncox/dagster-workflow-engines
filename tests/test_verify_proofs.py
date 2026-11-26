@@ -27,8 +27,9 @@ def stub_nagini(monkeypatch, result):
     monkeypatch.setattr(verify_proofs, "run_nagini", lambda *_args: result)
 
 
-def test_a_clean_success_is_accepted(monkeypatch):
-    stub_nagini(monkeypatch, completed("Verification successful\nVerification took 1 seconds.\n"))
+@pytest.mark.parametrize("took", ["1 seconds.", "4.35 seconds."])
+def test_the_native_success_output_is_accepted(monkeypatch, took):
+    stub_nagini(monkeypatch, completed(f"Verification successful\nVerification took {took}\n"))
     verify_proofs.check_positive(TOOLS, TARGET, ROOTS, 1)
 
 
@@ -41,6 +42,11 @@ def test_a_clean_success_is_accepted(monkeypatch):
         completed("Verification successful\n", 0, "warning on stderr"),
         completed("Translation failed\nType error: Any\n", 1),
         completed("Verification took 1 seconds.\n", 0),
+        completed("Verification successful\nUNKNOWN: obligations skipped\n", 0),
+        completed("Verification successful\nVerification took 1.5 seconds.\nUNKNOWN\n", 0),
+        completed("Verification successful\nVerification took 1.5 seconds.\nerror: skipped\n", 0),
+        completed("warning\nVerification successful\nVerification took 1.5 seconds.\n", 0),
+        completed("Verification successful\n", 0),
     ],
 )
 def test_anything_but_a_clean_success_fails(monkeypatch, result):
@@ -60,7 +66,7 @@ def test_a_timeout_is_not_a_proof(monkeypatch):
 
 @pytest.mark.parametrize("target", MANIFEST["targets"], ids=lambda t: t["name"])
 def test_a_mutant_that_verifies_is_a_failure(monkeypatch, target):
-    stub_nagini(monkeypatch, completed("Verification successful\n"))
+    stub_nagini(monkeypatch, completed("Verification successful\nVerification took 1 seconds.\n"))
     with pytest.raises(verify_proofs.Failure, match="not rejected"):
         verify_proofs.check_mutants(TOOLS, target, ROOTS, 1)
 

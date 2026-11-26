@@ -43,7 +43,10 @@ may publish them again and clears the retirement.
 
 Garbage collection deletes a managed `published` object only when it has no
 pin, no reference in this database's own tables, and no incomplete checkpoint
-without recorded inputs. `publishing` rows and files this registry never
+without recorded inputs, as far as the facts it reads show (the classification is
+proved over those facts, see [verification](verification.md); the final recheck
+does not take the PostgreSQL reference-table share locks that planning takes, so
+a new unpinned reference registered concurrently is not covered). `publishing` rows and files this registry never
 registered are not collected. Age is not ownership.
 
 ## Native history pins
