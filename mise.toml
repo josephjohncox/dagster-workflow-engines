@@ -82,9 +82,10 @@ description = "Verify the retirement policy with Nagini, require every semantic 
 depends = ["verify:setup"]
 run = [
   "rm -rf .verify/dist",
-  "uv build --package workflow-ipc --wheel --out-dir .verify/dist",
+  "uv build --all-packages --wheel --out-dir .verify/dist",
   "python scripts/verify_proofs.py --dist .verify/dist",
-  "uv run --locked pytest tests/test_retirement_policy.py tests/test_verify_proofs.py -q",
+  "uv run --locked python scripts/check_sql_mutants.py",
+  "uv run --locked pytest tests/test_retirement_policy.py tests/test_outbox_protocol.py tests/test_verify_proofs.py -q",
 ]
 
 [tasks.verify]

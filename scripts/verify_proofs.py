@@ -20,17 +20,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE_ROOT = ROOT / "packages" / "workflow-ipc" / "src"
-PROOF_FILE = "workflow_ipc/retirement_policy.py"
-ANNOTATIONS_FILE = "workflow_ipc/proof_annotations.py"
-PROVED_FUNCTIONS = ("published_retirable", "pending_retirable")
-CALL_SITE = ("workflow_ipc/retention.py", "_classify_files")
+MANIFEST = ROOT / "verification" / "proofs.json"
 JAVA_MAJOR = 17
 PINNED = {"nagini": "1.3.1", "mypy": "1.5.0", "jpype1": "1.7.1"}
 FORBIDDEN_IN_SUCCESS = re.compile(r"might not hold|error|unknown|timeout|traceback", re.I)
 NOT_A_PROOF_FAILURE = re.compile(
     r"Translation failed|Type error|Traceback|ModuleNotFoundError|SyntaxError|Java|JVM"
 )
+# Contract calls that would let a source file assume what it should prove.
+FORBIDDEN_CONTRACTS = {"Assume", "Refute"}
+ANNOTATIONS_FILE = "workflow_ipc/proof_annotations.py"
 
 
 class Failure(Exception):
@@ -109,12 +108,18 @@ def check_tools(env_dir: Path) -> Tools:
     return Tools(nagini, z3, python, find_java_home())
 
 
-def run_nagini(tools: Tools, source_root: Path, timeout: float) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "JAVA_HOME": tools.java_home}
+def source_roots(manifest: dict) -> list[Path]:
+    return sorted({ROOT / target["root"] for target in manifest["targets"]})
+
+
+def run_nagini(
+    tools: Tools, root: Path, relative_file: str, mypy_path: str, timeout: float
+) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "JAVA_HOME": tools.java_home, "MYPYPATH": mypy_path}
     try:
         return subprocess.run(
-            [str(tools.nagini), "--z3", str(tools.z3), PROOF_FILE],
-            cwd=source_root,
+            [str(tools.nagini), "--z3", str(tools.z3), relative_file],
+            cwd=root,
             env=env,
             capture_output=True,
             text=True,
@@ -125,42 +130,56 @@ def run_nagini(tools: Tools, source_root: Path, timeout: float) -> subprocess.Co
         raise Failure(f"Nagini timed out after {timeout:.0f}s; a timeout is not a proof") from exc
 
 
-def check_positive(tools: Tools, source_root: Path, timeout: float) -> None:
-    result = run_nagini(tools, source_root, timeout)
+def check_positive(tools: Tools, target: dict, roots: list[Path], timeout: float) -> None:
+    mypy_path = os.pathsep.join(str(root) for root in roots)
+    result = run_nagini(tools, ROOT / target["root"], target["file"], mypy_path, timeout)
     lines = [line for line in result.stdout.splitlines() if line.strip()]
     if (
         result.returncode != 0
         or not lines
         or lines[0] != "Verification successful"
-        or any(FORBIDDEN_IN_SUCCESS.search(line) for line in lines[:1])
+        or FORBIDDEN_IN_SUCCESS.search(lines[0])
         or result.stderr.strip()
     ):
-        raise Failure("The proof did not verify:\n" + result.stdout[-2000:] + result.stderr[-2000:])
-    print(f"proved: {PROOF_FILE} ({', '.join(PROVED_FUNCTIONS)}): {lines[0]}; {lines[-1]}")
-
-
-def copy_sources(destination: Path) -> Path:
-    shutil.copytree(
-        SOURCE_ROOT / "workflow_ipc",
-        destination / "workflow_ipc",
-        ignore=shutil.ignore_patterns("__pycache__", ".mypy_cache*"),
+        raise Failure(
+            f"{target['name']} did not verify:\n" + result.stdout[-2000:] + result.stderr[-2000:]
+        )
+    print(
+        f"proved: {target['name']}: {target['file']} ({', '.join(target['functions'])}): "
+        f"{lines[0]}; {lines[-1]}"
     )
-    return destination
 
 
-def check_mutants(tools: Tools, timeout: float) -> None:
-    spec = json.loads((ROOT / "verification" / "proof_mutants.json").read_text())
-    target = spec["target"]
-    if target != PROOF_FILE or not spec["mutants"]:
-        raise Failure("proof_mutants.json does not name the proof target")
-    original = (SOURCE_ROOT / target).read_text()
-    for mutant in spec["mutants"]:
+def check_mutants(tools: Tools, target: dict, roots: list[Path], timeout: float) -> None:
+    original = (ROOT / target["root"] / target["file"]).read_text()
+    if not target["mutants"]:
+        raise Failure(f"{target['name']} has no semantic mutants")
+    for mutant in target["mutants"]:
         if original.count(mutant["old"]) != 1:
             raise Failure(f"mutant {mutant['name']!r}: its edit does not match exactly once")
+        if mutant["old"] == mutant["new"]:
+            raise Failure(f"mutant {mutant['name']!r} changes nothing")
         with tempfile.TemporaryDirectory(prefix="nagini-mutant-") as temporary:
-            root = copy_sources(Path(temporary))
-            (root / target).write_text(original.replace(mutant["old"], mutant["new"], 1))
-            result = run_nagini(tools, root, timeout)
+            copies = []
+            for root in roots:
+                copy = Path(temporary) / root.relative_to(ROOT)
+                for package in root.iterdir():
+                    if package.is_dir() and (package / "__init__.py").exists():
+                        shutil.copytree(
+                            package,
+                            copy / package.name,
+                            ignore=shutil.ignore_patterns("__pycache__", ".mypy_cache*"),
+                        )
+                copies.append(copy)
+            mutated = Path(temporary) / target["root"] / target["file"]
+            mutated.write_text(original.replace(mutant["old"], mutant["new"], 1))
+            result = run_nagini(
+                tools,
+                Path(temporary) / target["root"],
+                target["file"],
+                os.pathsep.join(str(copy) for copy in copies),
+                timeout,
+            )
         output = result.stdout + result.stderr
         rejected = (
             result.returncode != 0
@@ -173,10 +192,10 @@ def check_mutants(tools: Tools, timeout: float) -> None:
                 f"mutant {mutant['name']!r} was not rejected for its stated reason "
                 f"(rc={result.returncode}):\n{output[-1500:]}"
             )
-        print(f"rejected: {mutant['name']}")
+        print(f"rejected: {target['name']}: {mutant['name']}")
 
 
-def call_names(function: ast.FunctionDef) -> set[str]:
+def call_names(function: ast.AST) -> set[str]:
     return {
         node.func.id
         for node in ast.walk(function)
@@ -184,36 +203,78 @@ def call_names(function: ast.FunctionDef) -> set[str]:
     }
 
 
-def check_linkage(tools: Tools) -> None:
-    """The proved functions are defined here, called by the collector, and annotated."""
-    tree = ast.parse((SOURCE_ROOT / PROOF_FILE).read_text())
+def decorator_names(node: ast.FunctionDef) -> set[str]:
+    return {d.id for d in node.decorator_list if isinstance(d, ast.Name)}
+
+
+def check_linkage(tools: Tools, target: dict) -> None:
+    """Proved functions carry contracts, are called by production code, and assume nothing."""
+    root = ROOT / target["root"]
+    tree = ast.parse((root / target["file"]).read_text())
     functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    for name in PROVED_FUNCTIONS:
+    classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
+    for name in target["functions"]:
         function = functions.get(name)
         if function is None:
-            raise Failure(f"{name} is not defined in {PROOF_FILE}")
-        if "Ensures" not in call_names(function):
-            raise Failure(f"{name} has no Ensures contract")
-    path, caller = CALL_SITE
-    module = ast.parse((SOURCE_ROOT / path).read_text())
-    imported = {
-        alias.name
-        for node in module.body
-        if isinstance(node, ast.ImportFrom) and node.module == "workflow_ipc.retirement_policy"
-        for alias in node.names
+            raise Failure(f"{name} is not defined in {target['file']}")
+        if not call_names(function) & {"Ensures", "Exsures"}:
+            raise Failure(f"{name} has no postcondition")
+    forbidden = call_names(tree) & FORBIDDEN_CONTRACTS
+    if forbidden:
+        raise Failure(f"{target['file']} uses {sorted(forbidden)}, which assumes a property")
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Requires"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value is False
+        ):
+            raise Failure(f"{target['file']} has Requires(False)")
+    contract_only = {
+        f"{cls.name}.{method.name}"
+        for cls in classes.values()
+        for method in cls.body
+        if isinstance(method, ast.FunctionDef) and "ContractOnly" in decorator_names(method)
     }
-    scanner = next(
-        n for n in ast.walk(module) if isinstance(n, ast.FunctionDef) and n.name == caller
+    trusted = {name for name in contract_only if name.split(".")[0] in target["ports"]}
+    if contract_only != trusted:
+        raise Failure(f"{target['file']} has contract-only methods outside {target['ports']}")
+    for site in target["call_sites"]:
+        module = ast.parse((root / site["file"]).read_text())
+        imported = {
+            alias.name
+            for node in module.body
+            if isinstance(node, ast.ImportFrom) and node.module == site["imports"]
+            for alias in node.names
+        }
+        caller = next(
+            (
+                n
+                for n in ast.walk(module)
+                if isinstance(n, ast.FunctionDef) and n.name == site["function"]
+            ),
+            None,
+        )
+        if caller is None:
+            raise Failure(f"{site['file']} has no {site['function']}")
+        for name in site["calls"]:
+            if name not in imported or name not in call_names(caller):
+                raise Failure(f"{site['file']}:{site['function']} does not import and call {name}")
+    print(
+        f"linkage: {target['name']}: called from "
+        f"{', '.join(s['file'] + ':' + s['function'] for s in target['call_sites'])}; "
+        f"trusted port contracts {sorted(trusted) or 'none'}"
     )
-    for name in PROVED_FUNCTIONS:
-        if name not in imported or name not in call_names(scanner):
-            raise Failure(f"{path}:{caller} does not import and call {name}")
+
+
+def check_seam(tools: Tools) -> None:
     upstream = subprocess.run(
         [
             str(tools.python),
             "-c",
-            "import json\nimport nagini_contracts.contracts as c\n"
-            "print(json.dumps(c.CONTRACT_FUNCS + c.CONTRACT_WRAPPER_FUNCS))",
+            "import json\nimport nagini_contracts.contracts as c\nprint(json.dumps(dir(c)))",
         ],
         capture_output=True,
         text=True,
@@ -222,57 +283,73 @@ def check_linkage(tools: Tools) -> None:
     if upstream.returncode != 0:
         raise Failure("Cannot read the upstream contract names")
     known = set(json.loads(upstream.stdout))
-    annotations = ast.parse((SOURCE_ROOT / ANNOTATIONS_FILE).read_text())
-    defined = {n.name for n in annotations.body if isinstance(n, ast.FunctionDef)}
-    unknown = defined - known
-    if not defined or unknown:
-        raise Failure(
-            f"{ANNOTATIONS_FILE} defines names Nagini does not treat as contracts: {unknown}"
-        )
-    used = {
-        alias.name
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module == "workflow_ipc.proof_annotations"
-        for alias in node.names
+    seam = ast.parse((ROOT / "packages/workflow-ipc/src" / ANNOTATIONS_FILE).read_text())
+    defined = {n.name for n in seam.body if isinstance(n, ast.FunctionDef)}
+    if not defined or not defined <= known:
+        raise Failure(f"{ANNOTATIONS_FILE} defines non-contract names: {sorted(defined - known)}")
+    print(f"seam: {sorted(defined)} are upstream contract names")
+
+
+def check_distribution(dist: Path, manifest: dict) -> None:
+    """Each wheel must ship byte-identical copies of the proved and calling files."""
+    wheels = {
+        "workflow-ipc": sorted(dist.glob("workflow_ipc-*.whl")),
+        "dagster-workflow-engines": sorted(dist.glob("dagster_workflow_engines-*.whl")),
     }
-    if not used <= defined:
-        raise Failure("The proof file imports contract names that the runtime seam lacks")
-    print(f"linkage: collector calls {', '.join(PROVED_FUNCTIONS)}; seam names {sorted(defined)}")
-
-
-def check_distribution(dist: Path) -> None:
-    wheels = sorted(dist.glob("workflow_ipc-*.whl"))
-    if len(wheels) != 1:
-        raise Failure(f"Expected exactly one workflow_ipc wheel in {dist}, found {len(wheels)}")
-    with zipfile.ZipFile(wheels[0]) as wheel:
-        for relative in (PROOF_FILE, ANNOTATIONS_FILE, CALL_SITE[0]):
-            if wheel.read(relative) != (SOURCE_ROOT / relative).read_bytes():
-                raise Failure(f"{relative} in {wheels[0].name} differs from the verified source")
-        metadata_name = next(n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))
-        requires = [
-            line
-            for line in wheel.read(metadata_name).decode().splitlines()
-            if line.startswith("Requires-Dist:")
-        ]
-    heavy = [line for line in requires if re.search(r"nagini|jpype|z3|mypy", line, re.I)]
+    if any(len(found) != 1 for found in wheels.values()):
+        raise Failure(f"Expected one wheel for each of the two packages in {dist}")
+    expected: dict[str, dict[str, Path]] = {name: {} for name in wheels}
+    seam = ROOT / "packages/workflow-ipc/src" / ANNOTATIONS_FILE
+    expected["workflow-ipc"][ANNOTATIONS_FILE] = seam
+    for target in manifest["targets"]:
+        root = ROOT / target["root"]
+        package = (
+            "dagster-workflow-engines"
+            if "dagster-workflow-engines" in target["root"]
+            else ("workflow-ipc")
+        )
+        for relative in (target["file"], *(site["file"] for site in target["call_sites"])):
+            expected[package][relative] = root / relative
+    heavy: list[str] = []
+    for package, files in expected.items():
+        wheel_path = wheels[package][0]
+        with zipfile.ZipFile(wheel_path) as wheel:
+            for relative, source in sorted(files.items()):
+                if wheel.read(relative) != source.read_bytes():
+                    raise Failure(f"{relative} in {wheel_path.name} differs from the source")
+            metadata_name = next(n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))
+            for line in wheel.read(metadata_name).decode().splitlines():
+                if line.startswith("Requires-Dist:") and re.search(
+                    r"nagini|jpype|z3|mypy", line, re.I
+                ):
+                    heavy.append(line)
     if heavy:
-        raise Failure(f"The runtime wheel requires verifier packages: {heavy}")
-    print(f"parity: {wheels[0].name} ships the verified bytes and requires no verifier")
+        raise Failure(f"A runtime wheel requires verifier packages: {heavy}")
+    names = ", ".join(found[0].name for found in wheels.values())
+    print(f"parity: {names} ship the verified bytes; no verifier requirement")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env", type=Path, default=ROOT / ".verify" / "nagini")
     parser.add_argument("--timeout", type=float, default=600)
-    parser.add_argument("--dist", type=Path, help="directory with a built workflow_ipc wheel")
+    parser.add_argument("--dist", type=Path, help="directory with the built wheels")
+    parser.add_argument("--only", help="run only the named target")
     args = parser.parse_args()
     try:
+        manifest = json.loads(MANIFEST.read_text())
+        targets = [t for t in manifest["targets"] if args.only in (None, t["name"])]
+        if not targets:
+            raise Failure("No proof target selected")
+        roots = source_roots(manifest)
         tools = check_tools(args.env)
-        check_linkage(tools)
-        check_positive(tools, SOURCE_ROOT, args.timeout)
-        check_mutants(tools, args.timeout)
+        check_seam(tools)
+        for target in targets:
+            check_linkage(tools, target)
+            check_positive(tools, target, roots, args.timeout)
+            check_mutants(tools, target, roots, args.timeout)
         if args.dist is not None:
-            check_distribution(args.dist)
+            check_distribution(args.dist, manifest)
     except Failure as failure:
         print(f"FAILED: {failure}", file=sys.stderr)
         return 1

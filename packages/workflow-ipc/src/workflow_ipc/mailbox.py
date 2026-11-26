@@ -11,6 +11,7 @@ from workflow_ipc.database import Database
 from workflow_ipc.faults import fault_point
 from workflow_ipc.messages import ConflictError, Envelope, decode, encode
 from workflow_ipc.migrations import Migration, Schema, migrate
+from workflow_ipc.outbox_protocol import OutboxPort, dispatch
 from workflow_ipc.receipts import DurableReceipt, Receipt, require_durable
 
 
@@ -131,22 +132,76 @@ class Mailbox:
                 raise StaleLeaseError("The processing lease expired or was replaced")
 
 
+class _OutboxDispatch(OutboxPort):
+    """Runs the verified ``dispatch`` sequence over a real outbox and send function.
+
+    Each method checks the stage that its contract in ``outbox_protocol`` assumes
+    and moves ``stage`` only after its effect succeeded, so a failure leaves the
+    stage it started in.
+    """
+
+    def __init__(
+        self, outbox: "Mailbox", send: Callable[[Envelope], Receipt], lease_seconds: float
+    ) -> None:
+        super().__init__()
+        self._outbox = outbox
+        self._send = send
+        self._lease_seconds = lease_seconds
+        self._delivery: Delivery | None = None
+        self._receipt: object = None
+        self._durable: DurableReceipt | None = None
+
+    def _delivery_at(self, *stages: int) -> Delivery:
+        if self.stage not in stages or self._delivery is None:
+            raise RuntimeError(f"Outbox step is out of order at stage {self.stage}")
+        return self._delivery
+
+    def claim(self) -> bool:
+        if self.stage != 0:
+            raise RuntimeError(f"Outbox step is out of order at stage {self.stage}")
+        delivery = self._outbox.claim(lease_seconds=self._lease_seconds)
+        if delivery is None:
+            return False
+        self._delivery = delivery
+        self.stage = 1
+        return True
+
+    def send(self) -> None:
+        delivery = self._delivery_at(1)
+        self._receipt = self._send(delivery.message)
+        self.stage = 2
+
+    def confirm(self) -> None:
+        delivery = self._delivery_at(2)
+        durable = require_durable(self._receipt, delivery.message.message_id)
+        fault_point("after_durable_receipt_before_outbox_ack")
+        self._durable = durable
+        self.stage = 3
+
+    def ack(self) -> None:
+        delivery = self._delivery_at(3)
+        if self._durable is None:
+            raise RuntimeError("No durable receipt was accepted")
+        self._outbox._ack_after_durable_receipt(delivery, self._durable)
+        self.stage = 4
+
+    def retry(self) -> None:
+        delivery = self._delivery_at(1, 2, 3)
+        try:
+            self._outbox.retry(delivery)
+        except Exception:
+            self.stage = 6
+            raise
+        self.stage = 5
+
+
 def dispatch_one(
     outbox: Mailbox, send: Callable[[Envelope], Receipt], *, lease_seconds: float = 60
 ) -> bool:
     """A lost receipt causes redelivery, never deletion before send succeeds.
 
     Use a durable receiver for end-to-end durable delivery. Direct Flight receipt
-    is not a durable handoff.
+    is not a durable handoff. The order of claim, send, receipt check and
+    acknowledgement is ``outbox_protocol.dispatch``, which Nagini verifies.
     """
-    delivery = outbox.claim(lease_seconds=lease_seconds)
-    if delivery is None:
-        return False
-    try:
-        durable = require_durable(send(delivery.message), delivery.message.message_id)
-        fault_point("after_durable_receipt_before_outbox_ack")
-    except Exception:
-        outbox.retry(delivery)
-        raise
-    outbox._ack_after_durable_receipt(delivery, durable)
-    return True
+    return dispatch(_OutboxDispatch(outbox, send, lease_seconds))

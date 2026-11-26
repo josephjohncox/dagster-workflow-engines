@@ -1,0 +1,159 @@
+{
+  "description": "Every proof target, the production call sites that must run it, and the semantic mutants Nagini must reject. Mutants edit temporary copies of the shipped source; a translation or type error does not count as a rejection.",
+  "targets": [
+    {
+      "name": "retirement-classification",
+      "root": "packages/workflow-ipc/src",
+      "file": "workflow_ipc/retirement_policy.py",
+      "functions": ["published_retirable", "pending_retirable"],
+      "ports": [],
+      "call_sites": [
+        {
+          "file": "workflow_ipc/retention.py",
+          "function": "_classify_files",
+          "imports": "workflow_ipc.retirement_policy",
+          "calls": ["published_retirable", "pending_retirable"]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "published: ignore pins",
+          "old": "if not managed or pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "new": "if not managed or referenced or active_lease or not horizon_enabled or blocked:",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), not pinned) might not hold."
+        },
+        {
+          "name": "published: ignore references",
+          "old": "if not managed or pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "new": "if not managed or pinned or active_lease or not horizon_enabled or blocked:",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), not referenced) might not hold."
+        },
+        {
+          "name": "published: ignore active leases",
+          "old": "if not managed or pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "new": "if not managed or pinned or referenced or not horizon_enabled or blocked:",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), not active_lease) might not hold."
+        },
+        {
+          "name": "published: retire unmanaged files",
+          "old": "if not managed or pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "new": "if pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), managed) might not hold."
+        },
+        {
+          "name": "published: ignore the legacy-input block",
+          "old": "if not managed or pinned or referenced or active_lease or not horizon_enabled or blocked:",
+          "new": "if not managed or pinned or referenced or active_lease or not horizon_enabled:",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), not blocked) might not hold."
+        },
+        {
+          "name": "published: ignore the age",
+          "old": "    return aged\n",
+          "new": "    return True\n",
+          "diagnostic": "Postcondition of published_retirable might not hold. Assertion Implies(Result(), aged) might not hold."
+        },
+        {
+          "name": "published: never retire",
+          "old": "    return aged\n",
+          "new": "    return False\n",
+          "diagnostic": "Postcondition of published_retirable might not hold."
+        },
+        {
+          "name": "pending: retire a live lease",
+          "old": "if active_lease or blocked or not horizon_enabled:",
+          "new": "if blocked or not horizon_enabled:",
+          "diagnostic": "Postcondition of pending_retirable might not hold. Assertion Implies(Result(), not active_lease) might not hold."
+        },
+        {
+          "name": "pending: retire without a recorded expired lease",
+          "old": "    return expired_lease and aged\n",
+          "new": "    return aged\n",
+          "diagnostic": "Postcondition of pending_retirable might not hold. Assertion Implies(Result(), expired_lease) might not hold."
+        },
+        {
+          "name": "pending: ignore the legacy-input block",
+          "old": "if active_lease or blocked or not horizon_enabled:",
+          "new": "if active_lease or not horizon_enabled:",
+          "diagnostic": "Postcondition of pending_retirable might not hold. Assertion Implies(Result(), not blocked) might not hold."
+        },
+        {
+          "name": "pending: never retire",
+          "old": "    return expired_lease and aged\n",
+          "new": "    return False\n",
+          "diagnostic": "Postcondition of pending_retirable might not hold."
+        }
+      ]
+    },
+    {
+      "name": "outbox-dispatch",
+      "root": "packages/workflow-ipc/src",
+      "file": "workflow_ipc/outbox_protocol.py",
+      "functions": ["receipt_acceptable", "dispatch"],
+      "ports": ["OutboxPort"],
+      "call_sites": [
+        {
+          "file": "workflow_ipc/mailbox.py",
+          "function": "dispatch_one",
+          "imports": "workflow_ipc.outbox_protocol",
+          "calls": ["dispatch"]
+        },
+        {
+          "file": "workflow_ipc/receipts.py",
+          "function": "require_durable",
+          "imports": "workflow_ipc.outbox_protocol",
+          "calls": ["receipt_acceptable"]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "dispatch: acknowledge without confirming the receipt",
+          "old": "        port.send()\n        port.confirm()\n",
+          "new": "        port.send()\n",
+          "diagnostic": "The precondition of method ack might not hold. Assertion self.stage == 3 might not hold."
+        },
+        {
+          "name": "dispatch: acknowledge instead of releasing a failed item",
+          "old": "        port.retry()\n        raise error\n",
+          "new": "        port.ack()\n        raise error\n",
+          "diagnostic": "The precondition of method ack might not hold. Assertion self.stage == 3 might not hold."
+        },
+        {
+          "name": "dispatch: leave a failed item claimed",
+          "old": "        port.retry()\n        raise error\n",
+          "new": "        raise error\n",
+          "diagnostic": "Postcondition of dispatch might not hold. Assertion port.stage == 0 or port.stage == 3 or port.stage == 5"
+        },
+        {
+          "name": "dispatch: send without a claim",
+          "old": "    if not port.claim():\n        return False\n",
+          "new": "    port.claim()\n",
+          "diagnostic": "The precondition of method send might not hold. Assertion self.stage == 1 might not hold."
+        },
+        {
+          "name": "receipt: accept a non-receipt",
+          "old": "    if not is_receipt or not same_message:\n",
+          "new": "    if not same_message:\n",
+          "diagnostic": "Postcondition of receipt_acceptable might not hold. Assertion Implies(Result(), is_receipt) might not hold."
+        },
+        {
+          "name": "receipt: accept another message's receipt",
+          "old": "    if not is_receipt or not same_message:\n",
+          "new": "    if not is_receipt:\n",
+          "diagnostic": "Postcondition of receipt_acceptable might not hold. Assertion Implies(Result(), same_message) might not hold."
+        },
+        {
+          "name": "receipt: accept a direct receipt",
+          "old": "    return durable_is_true\n",
+          "new": "    return True\n",
+          "diagnostic": "Postcondition of receipt_acceptable might not hold. Assertion Implies(Result(), durable_is_true) might not hold."
+        },
+        {
+          "name": "receipt: never accept",
+          "old": "    return durable_is_true\n",
+          "new": "    return False\n",
+          "diagnostic": "Postcondition of receipt_acceptable might not hold."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "description": "Edits to the shipped SQL guards. Each must make the named tests fail while the unmodified source passes them. These are tested, not proved, storage contracts.",
+  "tests": ["tests/test_receipts.py", "tests/test_ipc.py"],
+  "mutants": [
+    {
+      "name": "lease completion ignores the lease token",
+      "file": "workflow_ipc/mailbox.py",
+      "old": "AND message_id=? AND token=? AND done=0 AND lease_until>?",
+      "new": "AND message_id=? AND (token=? OR 1=1) AND done=0 AND lease_until>?",
+      "failing": "tests/test_receipts.py::test_lease_is_stale_exactly_at_its_deadline"
+    },
+    {
+      "name": "lease completion ignores the lease deadline",
+      "file": "workflow_ipc/mailbox.py",
+      "old": "AND message_id=? AND token=? AND done=0 AND lease_until>?",
+      "new": "AND message_id=? AND token=? AND done=0 AND (lease_until>? OR 1=1)",
+      "failing": "tests/test_receipts.py::test_lease_is_stale_exactly_at_its_deadline"
+    },
+    {
+      "name": "lease deadline comparison admits the deadline itself",
+      "file": "workflow_ipc/mailbox.py",
+      "old": "AND message_id=? AND token=? AND done=0 AND lease_until>?",
+      "new": "AND message_id=? AND token=? AND done=0 AND lease_until>=?",
+      "failing": "tests/test_receipts.py::test_lease_is_stale_exactly_at_its_deadline"
+    }
+  ]
+}

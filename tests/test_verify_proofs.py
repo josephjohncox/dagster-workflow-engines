@@ -1,6 +1,7 @@
 """The proof runner fails closed. These tests use stand-ins for Nagini, never the JVM."""
 
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -13,6 +14,9 @@ verify_proofs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify_proofs)
 
 TOOLS = verify_proofs.Tools(Path("nagini"), Path("z3"), Path("python"), "/jdk")
+MANIFEST = json.loads(verify_proofs.MANIFEST.read_text())
+TARGET = MANIFEST["targets"][0]
+ROOTS = verify_proofs.source_roots(MANIFEST)
 
 
 def completed(stdout="", returncode=0, stderr=""):
@@ -25,7 +29,7 @@ def stub_nagini(monkeypatch, result):
 
 def test_a_clean_success_is_accepted(monkeypatch):
     stub_nagini(monkeypatch, completed("Verification successful\nVerification took 1 seconds.\n"))
-    verify_proofs.check_positive(TOOLS, Path("."), 1)
+    verify_proofs.check_positive(TOOLS, TARGET, ROOTS, 1)
 
 
 @pytest.mark.parametrize(
@@ -42,7 +46,7 @@ def test_a_clean_success_is_accepted(monkeypatch):
 def test_anything_but_a_clean_success_fails(monkeypatch, result):
     stub_nagini(monkeypatch, result)
     with pytest.raises(verify_proofs.Failure):
-        verify_proofs.check_positive(TOOLS, Path("."), 1)
+        verify_proofs.check_positive(TOOLS, TARGET, ROOTS, 1)
 
 
 def test_a_timeout_is_not_a_proof(monkeypatch):
@@ -51,39 +55,43 @@ def test_a_timeout_is_not_a_proof(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", timed_out)
     with pytest.raises(verify_proofs.Failure, match="timed out"):
-        verify_proofs.run_nagini(TOOLS, Path("."), 1)
+        verify_proofs.run_nagini(TOOLS, Path("."), "x.py", "", 1)
 
 
-def mutant_outcome(monkeypatch, result):
-    stub_nagini(monkeypatch, result)
-    verify_proofs.check_mutants(TOOLS, 1)
-
-
-def test_a_mutant_that_verifies_is_a_failure(monkeypatch):
+@pytest.mark.parametrize("target", MANIFEST["targets"], ids=lambda t: t["name"])
+def test_a_mutant_that_verifies_is_a_failure(monkeypatch, target):
+    stub_nagini(monkeypatch, completed("Verification successful\n"))
     with pytest.raises(verify_proofs.Failure, match="not rejected"):
-        mutant_outcome(monkeypatch, completed("Verification successful\n"))
+        verify_proofs.check_mutants(TOOLS, target, ROOTS, 1)
 
 
 def test_a_mutant_rejected_for_another_reason_is_a_failure(monkeypatch):
+    stub_nagini(monkeypatch, completed("Translation failed\nType error: x\n", 1))
     with pytest.raises(verify_proofs.Failure, match="not rejected"):
-        mutant_outcome(monkeypatch, completed("Translation failed\nType error: x\n", 1))
+        verify_proofs.check_mutants(TOOLS, TARGET, ROOTS, 1)
+    stub_nagini(
+        monkeypatch,
+        completed("Verification failed\nErrors:\nSome other assertion might not hold.\n", 1),
+    )
     with pytest.raises(verify_proofs.Failure, match="not rejected"):
-        mutant_outcome(
-            monkeypatch,
-            completed("Verification failed\nErrors:\nSome other assertion might not hold.\n", 1),
-        )
+        verify_proofs.check_mutants(TOOLS, TARGET, ROOTS, 1)
 
 
-def test_every_mutant_is_applied_to_the_shipped_source_and_names_its_diagnostic():
-    import json
-
-    spec = json.loads((SCRIPT.parent.parent / "verification" / "proof_mutants.json").read_text())
-    source = (verify_proofs.SOURCE_ROOT / spec["target"]).read_text()
-    assert len(spec["mutants"]) >= 10
-    for mutant in spec["mutants"]:
+@pytest.mark.parametrize("target", MANIFEST["targets"], ids=lambda t: t["name"])
+def test_every_mutant_edits_the_shipped_source_and_names_its_diagnostic(target):
+    source = (verify_proofs.ROOT / target["root"] / target["file"]).read_text()
+    assert len(target["mutants"]) >= 4
+    for mutant in target["mutants"]:
         assert source.count(mutant["old"]) == 1, mutant["name"]
         assert mutant["old"] != mutant["new"]
         assert "might not hold" in mutant["diagnostic"]
+
+
+def test_the_manifest_has_no_trivial_targets():
+    names = [t["name"] for t in MANIFEST["targets"]]
+    assert len(names) == len(set(names))
+    for target in MANIFEST["targets"]:
+        assert target["functions"] and target["call_sites"]
 
 
 def test_missing_tooling_fails(tmp_path):

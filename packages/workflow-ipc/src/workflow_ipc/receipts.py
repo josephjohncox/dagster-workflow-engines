@@ -11,6 +11,8 @@ against code in the same process.
 import json
 from dataclasses import dataclass
 
+from workflow_ipc.outbox_protocol import receipt_acceptable
+
 
 @dataclass(frozen=True)
 class Receipt:
@@ -42,11 +44,20 @@ def decode_receipt(body: bytes) -> Receipt:
 
 
 def require_durable(receipt: object, message_id: str) -> DurableReceipt:
-    """Accept only a ``Receipt`` for ``message_id`` whose ``durable`` is exactly ``True``."""
+    """Accept only a ``Receipt`` for ``message_id`` whose ``durable`` is exactly ``True``.
+
+    The accept decision is ``outbox_protocol.receipt_acceptable``, which Nagini verifies.
+    """
+    if isinstance(receipt, Receipt):
+        same_message = receipt.message_id == message_id
+        durable = receipt.durable is True
+        accepted = receipt_acceptable(True, same_message, durable)
+    else:
+        same_message = durable = accepted = receipt_acceptable(False, False, False)
+    if accepted:
+        return DurableReceipt(message_id)
     if not isinstance(receipt, Receipt):
         raise TypeError("A send must return a Receipt")
-    if receipt.message_id != message_id:
+    if not same_message:
         raise ValueError("Receipt identity mismatch")
-    if receipt.durable is not True:
-        raise ValueError("An outbox requires a durable receiver receipt")
-    return DurableReceipt(message_id)
+    raise ValueError("An outbox requires a durable receiver receipt")
