@@ -85,6 +85,13 @@ submits the job to Dagster's queue. `--launch-only` waits for that submission,
 not for a result from the job. The default mode waits for a terminal Dagster
 status inside the engine workflow. The CLI's two-minute wait is only a client
 timeout. It does not cancel a run. Reattach with the same ID if the client exits.
+In wait mode, a failed or canceled Dagster run makes the CLI exit with an error.
+Retrying the same call does not start a replacement run. Check the original run
+in Dagster and use a new call ID only for an intentional rerun.
+
+The reverse trigger derives its run ID from the Dagster deployment and submission
+key. Switching engines alone does not make a new run. Use separate Dagster homes
+and binding databases to compare the two backends.
 
 In an agent application, authorize the tool call **before** it reaches the
 worker. Keep the call ID in application storage and scope it to the tenant and
@@ -100,7 +107,7 @@ policy for your own tool.
 stage can commit its output before the next stage runs. For example, filter
 scored records, join a dataset snapshot, and publish a quality report.
 
-1. From the repository root, install the workspace with `mise install` and
+1. From the repository root, run `mise trust`, `mise install`, and
    `mise run setup`. You do not need Docker, Dagster services, or an engine worker.
 2. Run the [local pipeline](../examples/evaluation_pipeline.py):
 
@@ -108,10 +115,24 @@ scored records, join a dataset snapshot, and publish a quality report.
    mise run example:pipeline -- --key evaluation-report-v1
    ```
 
-3. Check `summary` in the JSON output. It contains `cases: 3`, `passed: 2`, and
-   `failed: 1`. `report.uri` points to a local Arrow file.
-4. Run the command again with the same key and state directory. The report URI
-   and checksum stay the same. The two committed queries do not run again.
+3. Check `summary` and `report` in the JSON output. The path below uses a
+   placeholder for the repository directory:
+
+   ```json
+   {
+     "report": {
+       "format": "arrow",
+       "sha256": "4fccd4eb7654c6c86fc9cab35b7b95c00a8bf080af6dce7d48bbf85c904e4886",
+       "uri": "file:///path/to/repo/.state/evaluation-pipeline/artifacts/4fccd4eb7654c6c86fc9cab35b7b95c00a8bf080af6dce7d48bbf85c904e4886.arrow"
+     },
+     "summary": {"cases": 3, "failed": 1, "passed": 2}
+   }
+   ```
+
+4. Run the command again with the same key and state directory. Compare
+   `report.uri` and `report.sha256`: both stay the same. The
+   [retry test](../tests/test_use_case_examples.py) checks that the example
+   does not compile a new plan or rerun either committed query.
 
 The first stage uses SQL to normalize the Arrow input. The second reads that
 output using a serialized Substrait logical plan. The example saves the plan

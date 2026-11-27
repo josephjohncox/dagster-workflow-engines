@@ -63,5 +63,6 @@ failed check exit non-zero with a message per problem. The tests are in
   assumes a POSIX filesystem. Processes that share state need a shared filesystem
   with reliable locks. These runs do not establish support for network filesystems.
 - CI checks built distributions for structure and proof-source parity. It does
-  not install them in a clean environment. Independent local validation installed
-  and imported all three wheels for `d1a3cc1` without verifier packages.
+  not install them in a clean environment. In a separate local check for
+  `d1a3cc1`, all three wheels installed and imported in a fresh environment
+  without verifier packages.
