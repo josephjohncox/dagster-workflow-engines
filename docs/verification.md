@@ -150,8 +150,9 @@ upstream (MPL-2.0) file is copied.
 
 ## Platforms
 
-Executed: macOS arm64, Python 3.13.18, JDK 17.0.21.1 (Temurin), `z3-solver`
-4.16.0.0. The lock resolves `z3-solver` 4.8.7.0 on other architectures (Nagini's
-own marker). A `linux/amd64` container under emulation installed the lock with
-Z3 4.8.7.0 but its run produced no verifier result, so the x86_64 proof is not
-established; the `verify` CI job is the intended check and has not been run.
+The complete gate passed on macOS arm64 with Python 3.13.18, Temurin JDK 17,
+and `z3-solver` 4.16.0.0. It also passed on native Linux x86_64 with
+`z3-solver` 4.8.7.0 in [Actions run 45790272384](https://github.com/josephjohncox/dagster-workflow-engines/actions/runs/45790272384)
+for commit `d1a3cc1`: all four proof targets verified and all 32 mutants were
+rejected. That is evidence for the named commit and toolchains, not for every
+platform or a later change to a verified function.

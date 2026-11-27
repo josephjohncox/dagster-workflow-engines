@@ -59,8 +59,9 @@ failed check exit non-zero with a message per problem. The tests are in
 - TLS `sslmode=verify-full` PostgreSQL cases (marker `verify_full`) are excluded by
   `test:postgres`, because the compose database has no TLS. They need a separate
   caller-provided TLS database, so a lane with that infrastructure is still required.
-- Only Ubuntu runners are used. The suite assumes a POSIX filesystem, and processes
-  that share state need a shared local filesystem. Other platforms and network
-  filesystems are untested.
-- Built distributions are checked for structure only; they are not installed or
-  imported in a clean environment.
+- CI uses Ubuntu. Separate local acceptance also ran on macOS arm64. The suite
+  assumes a POSIX filesystem. Processes that share state need a shared filesystem
+  with reliable locks. These runs do not establish support for network filesystems.
+- CI checks built distributions for structure and proof-source parity. It does
+  not install them in a clean environment. Independent local validation installed
+  and imported all three wheels for `d1a3cc1` without verifier packages.

@@ -10,6 +10,10 @@ UV_PYTHON = "3.13"
 description = "Install all workspace packages, backend extras, and development tools"
 run = "uv sync --all-packages --all-extras --locked"
 
+[tasks."example:pipeline"]
+description = "Run the local SQL and Substrait evaluation report"
+run = "uv run --all-packages --all-extras --locked python -m examples.evaluation_pipeline"
+
 [tasks.lint]
 description = "Check Python source with Ruff"
 run = "uv run --locked ruff check ."
@@ -78,7 +82,7 @@ run = [
 ]
 
 [tasks."verify:proofs"]
-description = "Verify the retirement policy with Nagini, require every semantic mutant to be rejected, and check the packaged bytes (needs JDK 17; set JAVA_HOME)"
+description = "Verify the production protocol functions with Nagini, reject the semantic mutants, and check the packaged bytes (needs JDK 17)"
 depends = ["verify:setup"]
 run = [
   "rm -rf .verify/dist",

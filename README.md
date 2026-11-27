@@ -1,14 +1,37 @@
 # Dagster workflow engines
 
-Keep Dagster's view of a data pipeline while Temporal or DBOS owns its durable
-execution. Run an existing workflow from Dagster, move a whole job into an
-engine, or hand off individual steps. The same workspace provides Arrow messages
-and SQL/Substrait DataFusion stages without requiring Dagster.
+Run an AI evaluation batch, launch an approved data job from an agent, or resume
+a pipeline from its last committed stage. Use Dagster for the job and event log.
+Use Temporal or DBOS when an independent worker needs to own execution.
+Arrow messaging and DataFusion stages also work without Dagster.
 
 **Status: experimental, tested for local/self-hosted use.** Real-worker and
 process-kill tests cover both engines, SQLite/PostgreSQL, secure Flight and
 recovery. See the [acceptance evidence](docs/hardening-evidence.md) for measured
 coverage and deployment limits.
+
+## Try a use case
+
+| If you need to… | Run this example |
+| --- | --- |
+| Score generated answers and inspect each mapped step in Dagster | [AI evaluation batch](docs/use-cases.md#ai-evaluation-batch) |
+| Give an agent an approved job, a stable call ID, and a result to wait for | [Agent tool call](docs/use-cases.md#agent-tool-call) |
+| Run SQL and Substrait stages, then reuse their committed results | [Local data pipeline](docs/use-cases.md#sql-and-substrait-pipeline) |
+
+**Start with the local pipeline.** From the repository root, with
+[mise](https://mise.jdx.dev/) installed:
+
+```sh
+mise trust
+mise install
+mise run setup
+mise run example:pipeline -- --key evaluation-report-v1
+```
+
+It prints a report for three synthetic answers: two passed and one failed.
+Run the command again to reuse the committed queries. This example does not
+need Docker, a background service, or a model API key. For engine-backed
+examples, follow [local service setup](docs/local-development.md).
 
 ## Why combine Dagster with a workflow engine?
 
@@ -150,7 +173,8 @@ The development `setup` task installs both extras.
 
 ## Guides
 
-- [Local services and runnable examples](docs/local-development.md)
+- [Runnable AI, agent, and data pipeline use cases](docs/use-cases.md)
+- [Local service setup and troubleshooting](docs/local-development.md)
 - [Arrow messaging and DataFusion interfaces](docs/interfaces.md)
 - [Execution design and recovery contract](docs/design.md)
 - [Protocol invariants and trust catalogue](docs/protocol-invariants.md)
