@@ -1,26 +1,28 @@
 # Run an AI evaluation, an agent tool, or a data pipeline
 
-All three examples use the same [synthetic support answers](../examples/evaluation_fixture.py).
-A phrase check passes two answers and fails one. The score is a fixture, not a
-measure of model quality. You do not need a model API key, GPU, or external dataset.
+These examples use three [sample support answers](../examples/evaluation_fixture.py).
+The phrase check passes two of them. It needs no model API key or GPU. To use
+verdicts from your own evaluator, start with the [release check](advanced-examples.md).
 
-| Your task | Start here | What the example shows |
-| --- | --- | --- |
-| Score a batch of generated answers and track the result in Dagster | [AI evaluation batch](#ai-evaluation-batch) | Mapped steps continue in an engine worker while Dagster keeps the run and step history. |
-| Let an agent request a data job without giving it arbitrary job or code access | [Agent tool call](#agent-tool-call) | An allowlisted job, a stable call ID, and a choice between a run ID and a terminal result. |
-| Normalize a table and produce a report without recomputing completed queries | [SQL and Substrait pipeline](#sql-and-substrait-pipeline) | Committed stage outputs in an Arrow artifact directory. No services to start. |
+| Situation | Start here |
+| --- | --- |
+| A job has hours of work left when its Dagster run worker stops | [AI evaluation batch](#ai-evaluation-batch) |
+| The caller cannot tell whether its request started a Dagster job | [Agent tool call](#agent-tool-call) |
+| An expensive first query finished, but the final report failed | [SQL and Substrait pipeline](#sql-and-substrait-pipeline) |
 
-The examples share a fixture, not a job dependency. You can run the local
-pipeline without running either Dagster example. For one guided path from
-setup to a verified retry, start with the [agent tool walkthrough](walkthrough.md).
-For an example that crosses from Dagster into DataFusion or retries lost
-messaging, see the [advanced examples](advanced-examples.md).
+Run any example on its own. The [agent tool walkthrough](walkthrough.md) takes
+you from setup to a second call that returns the same Dagster run ID.
 
 ## AI evaluation batch
 
-**Use this when:** Dagster owns the evaluation schedule and you need a batch to
-keep advancing if its Dagster run worker or daemon stops. Use ordinary Dagster
-execution if its restart and retry behavior already meets your needs.
+A nightly evaluation fans out over a dataset. A deploy stops the Dagster run
+worker before the last group finishes. You need someone to schedule the collect
+step, not just workers that can finish the tasks they already have.
+
+Give the graph to Temporal or DBOS for that run. The example shows the mapped
+steps and collect in the original Dagster run. The [daemon-loss lab](advanced-examples.md#watch-a-run-finish-after-dagster-stops)
+checks what happens when Dagster goes away during the job. If your Dagster run
+worker already stays available or its recovery meets your needs, keep it.
 
 1. Follow [local service setup](local-development.md) with Temporal. For DBOS,
    use the DBOS setup and replace `temporal` with `dbos` below.
@@ -56,9 +58,15 @@ execution, use [step handoff](local-development.md#individual-step-handoff).
 
 ## Agent tool call
 
-**Use this when:** An agent needs a job result, such as a fresh evaluation or an
-approved table refresh. The agent should choose a known operation, not a Python
-module or an arbitrary Dagster job.
+An agent asks for a warehouse refresh before answering a question. The request
+times out after Dagster accepts it. If the tool retries by launching again,
+you can pay for two rebuilds and still have to work out which result to use.
+
+The tool keeps one call ID for the requested rebuild. Retry by that ID to get
+the original run. The server maps the tool to an approved job, so the agent
+does not choose a code location or import path. A direct Dagster call is enough
+if your application already handles duplicate requests and does not need the
+engine to wait for the job.
 
 1. Start the same [local services](local-development.md). Keep the Dagster
    daemon running so it can launch queued runs.
@@ -106,9 +114,15 @@ policy for your own tool.
 
 ## SQL and Substrait pipeline
 
-**Use this when:** An input already exists as Arrow or Parquet, and each query
-stage can commit its output before the next stage runs. For example, filter
-scored records, join a dataset snapshot, and publish a quality report.
+A report job scans and normalizes a large Parquet export. The process stops
+before it writes the report. If the normalized result lived only in memory,
+you have to pay for the scan again.
+
+The local example saves the first stage so a retry can start with its output.
+It does not need Dagster or a workflow engine. If one SQL query is already
+cheap to rerun, keep it as one query. Use the Substrait path when a separate
+query builder sends the plan it wants you to run. If you write the query here,
+SQL is enough.
 
 1. From the repository root, run `mise trust`, `mise install`, and
    `mise run setup`. You do not need Docker, Dagster services, or an engine worker.

@@ -2,6 +2,10 @@
 
 ## Dagster delegation
 
+Your Dagster job needs an import that Temporal or DBOS already runs. Call that
+workflow from the job instead of copying its retry and wait logic into an op.
+Dagster keeps control of the surrounding graph.
+
 The `durable_workflows` Dagster resource yields a `Coordinator`. Configure its
 backend and storage using the same fields as the run launcher. Given a configured
 coordinator, submit an existing workflow that accepts one JSON-compatible dict:
@@ -83,6 +87,10 @@ an identity conflict.
 
 ### Durable receipt
 
+A receiver may be able to accept a command before a worker is free to process
+it. Commit it to an inbox first. Then the sender can stop retrying without
+waiting for the work to finish, and the receiver can process it after a restart.
+
 ```python
 from workflow_ipc.database import Database
 from workflow_ipc.flight import MessageClient, MessageServer
@@ -118,6 +126,9 @@ message to disk. `MessageClient.send` decodes the two-field JSON receipt
 strictly and rejects any other shape.
 
 ### Direct receipt
+
+For a live progress update that the recipient can afford to miss, a callback is
+enough. Use a durable inbox if the update is the only record of work to do.
 
 Pass `handler=callable` instead of `inbox=mailbox` to `MessageServer`.
 The handler runs before the direct receipt, whose `durable` flag is false.
@@ -212,6 +223,10 @@ policy.
 
 ## Arrow artifacts
 
+A report needs the table that an earlier job produced. Send its reference rather
+than copying rows into workflow history. Keep the checksum so the reader can
+reject a changed file, even if the path still exists.
+
 `LocalArtifactStore` writes immutable Arrow files and returns
 `ArtifactRef(uri, sha256, format)`. File and directory fsync precede publication.
 Reads verify the checksum. The runner also accepts checksum-verified Parquet
@@ -273,6 +288,10 @@ not evidence that a file is unused. See [artifact authority](artifact-authority.
 
 ## DataFusion SQL and serialized plans
 
+Use SQL when the query lives with the job. Use Substrait when a separate planner
+produces the logical plan. Either way, the runner can reopen a committed result
+instead of running the stage again after a client restart.
+
 ```python
 from datafusion import SessionContext
 from datafusion.substrait import Serde
@@ -326,6 +345,10 @@ the stage wrapper inside native backend workflows. Workers read
 not belong in workflow payloads. Native wrappers checkpoint one stage at a time.
 
 ## Reverse triggers
+
+An engine workflow can ask Dagster to refresh a dataset, then use its result in
+another step. Supply a key for that refresh so retrying a lost submission reply
+does not request a second build.
 
 A `dagster.trigger.v1` workflow accepts:
 

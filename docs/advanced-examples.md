@@ -1,131 +1,134 @@
-# Try the failure and recovery paths
+# Review a support model release
 
-These examples use real Dagster, DataFusion, and Arrow Flight code. They use
-synthetic answers, not a model API. Nothing approves or deploys a real release.
+The comparison job finished in Dagster, but the release client stopped before
+it wrote the report. When the reviewer comes back, they need these scores,
+not a new evaluation or whatever file happens to be latest.
 
-| Try this | What you can observe |
-| --- | --- |
-| [Catch a hidden regression](#catch-a-hidden-regression) | A candidate fixes one answer and breaks another. Both versions score 2 of 3, but the release check returns `HOLD`. |
-| [Lose a receipt and recover](#lose-a-receipt-and-recover) | The receiver commits a message, the sender misses the receipt, and a retry does not add a second inbox entry. |
-| [Watch a run finish after Dagster stops](#watch-a-run-finish-after-dagster-stops) | An isolated process test kills Dagster during mapped work. The engine finishes the job. |
+The client saves the verdicts under an artifact reference. Dagster records the
+score table it produced. A later call can read that run and finish the report
+without asking for another evaluation. In the sample, the candidate improves
+from 8 to 10 passes out of 12 but breaks `refund_window`, so the report says
+`HOLD`.
 
-## Catch a hidden regression
+The release rule itself is SQL. Run that SQL directly if you already have the
+correct score table and do not need to recover the handoff between processes.
 
-You have a candidate model that performs as well as the baseline on the
-aggregate. That number does not tell you whether the candidate broke a case
-that previously worked. Compare the cases before you decide whether to ship.
+## Use an evaluation export
 
-This demo joins two pieces of work:
+The [sample file](../examples/fixtures/support-release.jsonl) contains synthetic
+verdicts in the shape an evaluation runner can export. To use your own results,
+join the baseline and candidate verdicts by case ID. Save one JSON object per
+line, without prompts or answers:
 
-1. An allowlisted tool request starts a Dagster job. The engine runs one mapped
-   step per case. Each step records the baseline and candidate results. A final
-   step writes the rows to a shared Arrow file and records its URI and checksum.
-2. A native DataFusion stage reads that file and checks for regressions. The
-   workflow receives an artifact reference, not the table. The stage commits
-   the report and returns its artifact reference.
-
-Start with the [local service setup](local-development.md), not the basic
-walkthrough's environment file. Use fresh demo storage. Choose DBOS with SQLite
-or Temporal. Start the worker with `--targets-module examples.targets --datafusion`
-and keep Dagster running. Export `DATAFUSION_DATABASE_URL` and
-`DATAFUSION_ARTIFACT_ROOT` in every terminal. The job and report stage share
-that database and artifact directory.
-
-In the client terminal, run the evaluation and stop at the handoff:
-
-```sh
-mise run example:release-gate -- --backend dbos --key release-42 --evaluate-only
+```json
+{"case_id":"refund_window","suite":"refunds","critical":true,"baseline_passed":true,"candidate_passed":false}
 ```
 
-Use `--backend temporal` if you started Temporal. This prints
-`dagster_run_id` and `score_artifact`. In Dagster, open that run and inspect
-`compare_answers[refund]`: it passed in the baseline but failed in the candidate.
-The `publish_scores` step records the `score_artifact` reference used next.
+Each case ID must be unique and use letters, digits, or underscores. Use a
+nonempty suite name and JSON booleans for the other three fields. The example
+reads verdicts. It does not run a model or produce those labels for you.
 
-Now run a new client with the **same key** and omit `--evaluate-only`:
+## Run the check
+
+Follow [local service setup](local-development.md) with fresh demo storage.
+The worker needs `--targets-module examples.targets --datafusion`. Export
+`DATAFUSION_DATABASE_URL` and `DATAFUSION_ARTIFACT_ROOT` in every terminal.
+The basic walkthrough does not set them. Use `--backend temporal` below if
+you started Temporal instead of DBOS.
+
+First run the review in Dagster and stop before the report stage:
 
 ```sh
-mise run example:release-gate -- --backend dbos --key release-42
+mise run example:release-gate -- --backend dbos --key support-rc7 \
+  --cases examples/fixtures/support-release.jsonl --evaluate-only
 ```
 
-The client finds the original run and reads its artifact reference from the
-event log. It submits the report stage and prints this `summary`:
+The client saves the verdicts in `DATAFUSION_ARTIFACT_ROOT`. The request carries
+the Arrow file's URI and checksum. In Dagster, find the `dagster_run_id` and open
+`compare_verdicts[refund_window]`. The event shows which version passed and
+whether the case is critical. `publish_scores` records a reference to the
+finished case comparison table.
+
+Start a new client with the same key and verdict file. Use an existing directory
+for the output file.
+
+```sh
+mise run example:release-gate -- --backend dbos --key support-rc7 \
+  --cases examples/fixtures/support-release.jsonl --output .state/support-rc7-report.json
+```
+
+The client reads the score table reference from the original Dagster run. It
+passes that reference to a DataFusion stage. The report's `summary` is:
 
 ```json
 {
-  "baseline_passed": 2,
-  "candidate_passed": 2,
-  "cases": 3,
+  "baseline_passed": 8,
+  "candidate_passed": 10,
+  "cases": 12,
+  "critical_regressions": 1,
   "decision": "HOLD",
   "regressions": 1
 }
 ```
 
-Run the command again. The Dagster run ID and both artifact references match.
-There is no second evaluation run. The report reuses the original stage
-submission and its committed result.
+The SQL allows `PASS` if the total does not drop and no critical case goes from
+pass to fail. It does not check an absolute quality threshold or deploy anything.
 
-The CLI starts the report only when you run the second command. It does not
-schedule work while it is absent. To make the full sequence advance without a
-client, put both steps in a durable parent workflow. Reuse the same key only
-with the same dataset, model versions, and scoring policy. This fixture uses a
-phrase check, not a model-quality benchmark.
+Repeat the second command. The run ID and artifact references should match.
+The client reuses the original evaluation and the committed report. If you
+change a verdict, use a new key. A changed input under the old key is a conflict.
+The report starts only when you run the second command. For unattended work,
+put the two submissions in a durable parent workflow.
 
-Source: [mapped job](../examples/release_gate_job.py),
+See the [Dagster job](../examples/release_gate_job.py) and the
 [client and report SQL](../examples/release_gate.py).
 
 ## Lose a receipt and recover
 
-An evaluation reporter sends `HOLD` to a second service. The receiver commits
-the notification, but the sender does not see a receipt. If the sender gives
-up, it may lose work. If it creates a fresh message on retry, it may deliver
-the notification twice.
+A release service tells a review queue that a report is ready. The queue commits
+its inbox entry, but the connection drops before the sender gets a reply. If
+the sender gives up, it cannot tell whether anything reached the queue. If it
+retries with a fresh message ID, the reviewer can get a second notification.
 
-From the repository root, run `mise trust`, `mise install`, and `mise run setup`
-if needed. Then run:
+Send a notice for the saved report to a local Flight inbox and retry the same
+envelope. The notice carries the release key, run ID, decision, and report
+reference. A recipient needs access to the artifact store to read the report.
 
 ```sh
-mise run example:lost-receipt
+mise run example:lost-receipt -- --report .state/support-rc7-report.json
 ```
 
-The demo starts a loopback Flight server and uses separate SQLite files for the
-outbox and inbox. It sends the message through real Flight, then discards the
-receipt in the client before the dispatcher sees it. It closes both endpoints,
-reopens the same databases, and retries the stored envelope. Expected output:
+For just the receipt exercise, omit `--report`. It uses a sample notice and
+needs no running services. Set up the workspace first if you have not already.
 
-```json
-{
-  "flight_sends": 2,
-  "message_id": "release-42/report",
-  "payload": {"decision": "HOLD", "regressions": 1},
-  "receiver_deliveries": 1,
-  "sender_pending": false
-}
-```
+The [demo](../examples/lost_receipt.py) starts a loopback Flight server. The
+receiver commits the message in SQLite. The client discards the receipt before
+the sender can acknowledge its outbox entry. The demo opens the same databases
+with a new server and client, then sends the original envelope again.
 
-Two sends lead to one inbox entry because the retry uses the same message ID
-and payload. The successful receipt lets the sender acknowledge the outbox.
-The consumer claims and acknowledges the inbox entry separately. If the
-consumer crashes before that acknowledgment, work can be retried. Make its
-external effects idempotent.
+Check these fields in the output: `flight_sends: 2`, `receiver_deliveries: 1`,
+and `sender_pending: false`. A retry must keep the message ID and envelope
+unchanged. A receipt means the inbox committed the message. The consumer still
+has to acknowledge processing. A crash before that step can repeat the work, so
+the consumer must handle retries without duplicating its effects.
 
-[The demo](../examples/lost_receipt.py) deletes its own temporary files after
-it finishes. It simulates a lost receipt and a server reopen. It does not kill
-any process or disable a network connection. It uses the durable inbox, not
-[direct Flight delivery](interfaces.md#direct-receipt).
+The demo deletes its temporary databases when it finishes. It drops the receipt
+in the client, not on the network. For a transient update that can be lost,
+[direct Flight delivery](interfaces.md#direct-receipt) avoids a stored inbox.
 
 ## Watch a run finish after Dagster stops
 
-Use the [daemon-loss test](../tests/test_daemon_e2e.py) as a recovery lab. After
-workspace setup, run it on macOS or Linux:
+A normal passing run does not tell you whether the engine can schedule the next
+step without Dagster. Check that before you make independent execution part of
+your restart or deploy plan.
+
+Run the [daemon-loss test](../tests/test_daemon_e2e.py) on macOS or Linux:
 
 ```sh
 mise run test:local -- tests/test_daemon_e2e.py -v
 ```
 
-It creates its own Dagster instance and worker services. It waits for two
-mapped steps to start, then kills **only its own Dagster processes**. The engine
-worker finishes those steps and runs the collect step. The test checks the
-successful run and step events for Temporal and DBOS. It does not stop your
-local development services. This is recovery from process loss, not loss of
-Dagster storage or shared files.
+The test starts its own services and waits for two mapped steps. It kills its
+Dagster processes, then checks that the engine worker finishes the steps and
+runs the collect step. It leaves your services alone. The worker still needs
+access to the Dagster database and shared files.

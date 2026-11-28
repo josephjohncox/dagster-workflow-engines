@@ -93,18 +93,22 @@ configured durable launcher. Keep this process running for reverse triggers.
 
 ## 5. Submit work
 
-To run a concrete application, choose an [evaluation or agent example](use-cases.md).
-These smaller commands are useful for checking the services.
+Run these small jobs when you need to find which service is holding up a real
+job. For the application flows, see the [evaluation and agent examples](use-cases.md).
 
 Replace `temporal` with `dbos` for DBOS.
 
-Dynamic whole-job pushdown:
+**Compute check.** If a new worker can run a fixed graph but your evaluation
+hangs at collect, try dynamic pushdown. This job checks that the worker picks
+up the mapped steps and schedules collect.
 
 ```sh
 mise exec -- uv run --all-packages --all-extras --locked python -m examples.submit pushdown --backend temporal --key demo-dynamic-1 --dynamic --wait
 ```
 
-A durable workflow that triggers Dagster and waits for completion:
+**Queue check.** If clients need to know when a refresh finishes, check the
+return path too. This submits through the Dagster queue and waits for the
+terminal run status.
 
 ```sh
 mise exec -- uv run --all-packages --all-extras --locked python -m examples.submit trigger --backend temporal --key demo-trigger-1 --wait --cancel-on-parent
@@ -114,13 +118,15 @@ Dagster's daemon must run to drain the normal run queue. Without `--wait`,
 this CLI prints the engine execution identity and exits. To get the Dagster run
 ID without waiting for the job, use [`examples.agent_tool --launch-only`](use-cases.md#agent-tool-call).
 
-DataFusion SQL:
+**Report check.** If job execution works but a report has stalled, check that
+the worker registered the DataFusion workflow and can write its output.
 
 ```sh
 mise exec -- uv run --all-packages --all-extras --locked python -m examples.submit datafusion --backend temporal --key demo-sql-1 --wait
 ```
 
-DataFusion serialized Substrait:
+If a separate query planner supplies a serialized plan, run the Substrait
+version too. SQL success alone does not check that path.
 
 ```sh
 mise exec -- uv run --all-packages --all-extras --locked python -m examples.submit datafusion --backend temporal --key demo-plan-1 --substrait --wait
@@ -147,8 +153,10 @@ from work that reached the engine.
 
 ## Individual-step handoff
 
-Use a normal Dagster launcher with a job configured with `durable_executor`, as
-in `examples/step_jobs.py`. Supply execution config:
+Suppose one step submits a long inference job, but the rest of the graph
+already runs fine in Dagster. Hand off that step without handing over graph
+scheduling. Use a normal Dagster launcher with a job configured with
+`durable_executor`, as in `examples/step_jobs.py`. Supply execution config:
 
 ```yaml
 execution:
@@ -177,6 +185,9 @@ Remote Temporal targets need `TEMPORAL_TLS`, `TEMPORAL_API_KEY`, and/or
 for the local development server.
 
 ## One-shot reconciliation
+
+If the external workflow finished while Dagster was offline, reconcile the
+original binding so the recorded run shows the result. Do not launch it again.
 
 ```sh
 mise exec -- uv run --all-packages --all-extras --locked python -m dagster_workflow_engines reconcile --backend temporal --targets-module examples.targets

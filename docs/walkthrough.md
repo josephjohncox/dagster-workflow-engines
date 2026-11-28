@@ -1,13 +1,12 @@
 # Walkthrough: run an evaluation from an agent tool
 
-Start a local DBOS worker and Dagster. Ask the example tool to score three
-synthetic support answers. Inspect the run in Dagster, then retry the tool call
-and confirm that it uses the same run.
+Your agent's tool request timed out. Dagster may already have started the job.
+Retrying a fresh launch could run it twice, so the tool needs a way to ask for
+the original run.
 
-The command-line client stands in for an agent application. It selects the
-approved `evaluate` target. DBOS submits the job to Dagster and waits for it.
-Dagster records the run and its steps. The configured launcher hands the run
-to a DBOS workflow, which schedules the steps.
+In this walkthrough the CLI stands in for that tool. DBOS submits an evaluation
+job to Dagster and waits for its result. Call it twice with the same ID. The
+second call returns the original run ID, and the Dagster UI still shows one run.
 
 You need a checkout of this repository, [mise](https://mise.jdx.dev/), and three
 fresh bash or zsh terminals. Use the repository root in each terminal. This local
@@ -41,8 +40,8 @@ SH
 cp examples/dagster-dbos.yaml .state/agent-walkthrough/dagster/dagster.yaml
 ```
 
-Each terminal will source this file. The services need the same Dagster home,
-bindings database, and DBOS database to agree on which run a call ID names.
+Source this file in each terminal. All three processes must use the same
+Dagster home and databases.
 
 ## 2. Start Dagster
 
@@ -111,9 +110,9 @@ walkthrough python -m examples.agent_tool --backend dbos --call-id walkthrough-e
 Compare the returned `run_id` with the first one. It must match. Refresh the
 Dagster run list. The retry did not add a run.
 
-This is the recovery check: a new client process can use the same call ID to
-retrieve the original result. A client timeout does not cancel the job. Use a
-new call ID only when you want a new run.
+This tests a second client, not a network fault. If a real caller times out,
+keep its call ID and check the original run. A timeout does not cancel the job.
+Use a new call ID only to ask for a new run.
 
 ## 6. Stop the services
 

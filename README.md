@@ -1,25 +1,27 @@
 # Dagster workflow engines
 
-Run an AI evaluation batch, launch an approved data job from an agent, or resume
-a pipeline from its last committed stage. Use Dagster for the job and event log.
-Use Temporal or DBOS when an independent worker needs to own execution.
-Arrow messaging and DataFusion stages also work without Dagster.
+Run Dagster jobs on Temporal or DBOS workers and keep the run history in
+Dagster. A workflow can also submit a Dagster job and wait for its result.
+Use the Arrow mailbox and DataFusion stage packages on their own if you do not
+need Dagster.
 
 **Status: experimental, tested for local/self-hosted use.** Real-worker and
 process-kill tests cover both engines, SQLite/PostgreSQL, secure Flight and
 recovery. See the [acceptance evidence](docs/hardening-evidence.md) for measured
 coverage and deployment limits.
 
-## Try a use case
+## Run an example
 
-| If you need to… | Run this example |
+| If this happens in your system | See what the example does |
 | --- | --- |
-| Score generated answers and inspect each mapped step in Dagster | [AI evaluation batch](docs/use-cases.md#ai-evaluation-batch) |
-| Give an agent an approved job, a stable call ID, and a result to wait for | [Agent tool call](docs/use-cases.md#agent-tool-call) |
-| Run SQL and Substrait stages, then reuse their committed results | [Local data pipeline](docs/use-cases.md#sql-and-substrait-pipeline) |
+| A deploy stops the process scheduling your overnight evaluation | [AI evaluation batch](docs/use-cases.md#ai-evaluation-batch): schedule the remaining steps from an independent worker and keep the Dagster run history |
+| An agent times out after asking for a warehouse refresh | [Agent tool call](docs/use-cases.md#agent-tool-call): retry the request without starting a second rebuild |
+| Report generation fails after an expensive scan and normalization | [Local data pipeline](docs/use-cases.md#sql-and-substrait-pipeline): use the saved stage output instead of scanning again |
+| Release review runs later than scoring and needs the exact results | [Release check](docs/advanced-examples.md): find the original run and pass its score artifact to the report stage |
+| A receiver writes a notification but the sender misses the reply | [Lost Flight receipt](docs/advanced-examples.md#lose-a-receipt-and-recover): retry the same message without adding a second inbox entry |
 
-**Start with the local pipeline.** From the repository root, with
-[mise](https://mise.jdx.dev/) installed:
+To try the pipeline without starting services, install [mise](https://mise.jdx.dev/)
+and run these commands from the repository root:
 
 ```sh
 mise trust
@@ -28,33 +30,22 @@ mise run setup
 mise run example:pipeline -- --key evaluation-report-v1
 ```
 
-It prints a report for three synthetic answers: two passed and one failed.
-Run the command again to reuse the committed queries. This example does not
-need Docker, a background service, or a model API key. For your first
-engine-backed run, follow the [agent tool walkthrough](docs/walkthrough.md).
-
-For a more demanding example, [hold a release on a hidden regression or recover
-from a lost Flight receipt](docs/advanced-examples.md).
+The sample queries are cheap. The point of the second call is to see what a
+retry reuses: the saved output, not another execution of the query. To try
+retrying a job submission instead, follow the [agent tool walkthrough](docs/walkthrough.md).
 
 ## Why combine Dagster with a workflow engine?
 
-Dagster already persists run state and supports retries. If that covers your
-pipeline, keep the simpler system. A second orchestrator adds workers, history,
-storage and another failure boundary to operate.
+Dagster already records run state and retries steps. Keep it on its own if
+that covers your pipeline. Add a workflow engine when it already owns part of
+the work, or when its workers need to keep a job moving without a Dagster run
+worker. For example, Dagster can track partitions while an existing Temporal
+workflow waits for a long import to finish.
 
-The integration becomes useful when you need both Dagster's data model and an
-engine-owned workflow. You might track partitions and materializations in
-Dagster while an existing Temporal or DBOS workflow coordinates a long-running
-import, waits on an external service, or triggers the next data job. Rewriting
-that workflow in Dagster duplicates its control flow; treating the whole thing
-as one opaque task hides its progress.
-
-The difficult part is recovery across the boundary. Suppose a Dagster process
-submits work, the engine accepts it, and the process dies before recording the
-reply. Submitting a fresh workflow after restart can duplicate the work. This
-project persists a submission intent before making the call and reuses a stable
-execution identity when it retries or reconciles. A different input under the
-same caller key is an error, not a second execution.
+Consider a crash after the engine accepts a request but before Dagster records
+the reply. Starting a new workflow on restart can duplicate work. The adapter
+writes the request before it calls the engine and retries with the original
+execution ID. It rejects a changed request under the same caller key.
 
 For whole-job pushdown, engine workers can continue when Dagster's daemon and
 run worker are down. They still need Dagster's persistent storage, job code and
@@ -62,8 +53,6 @@ IO outputs. This separates the control-process lifetime from the execution
 lifetime; it does not make a missing database or filesystem available.
 
 ## Choose where scheduling lives
-
-You do not have to move every workflow or every job at once.
 
 | Mode | Use it when | Who schedules the graph? |
 | --- | --- | --- |
@@ -85,18 +74,14 @@ and the narrower restart guarantee of step handoff.
 
 ## Why Arrow and DataFusion?
 
-Workflow history is a poor place for large tables. Arrow IPC and Flight give the
-workers a shared tabular format and transport; immutable artifact references
-let workflow messages name data instead of embedding an entire table. Durable
-Flight acknowledges a committed inbox entry. Direct Flight skips that storage
-when the application does not need delivery recovery. These are different
-contracts, not interchangeable performance settings.
+Keep tables out of workflow history. Pass an artifact URI and checksum, then read
+the Arrow data from the store. With durable Flight, the receipt says the inbox
+committed a message. It does not say the consumer processed it. Direct Flight
+calls the handler without keeping an inbox for redelivery.
 
-DataFusion provides an in-process SQL engine for those artifacts. SQL supports
-handwritten queries; serialized Substrait logical plans let a query-producing
-client pass a plan through the same stage interface. Plan execution requires
-the configured DataFusion version and supported bindings, not arbitrary
-cross-version plan portability.
+DataFusion queries those artifacts in a worker. Pass SQL or a serialized
+Substrait plan through the same stage interface. Use the DataFusion version and
+table bindings expected by the plan.
 
 Each successful stage commits its output reference and checkpoint. Recovery
 reuses a completed stage; an interrupted query without a checkpoint starts

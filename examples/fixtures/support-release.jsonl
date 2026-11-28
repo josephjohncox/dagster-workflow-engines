@@ -1,0 +1,12 @@
+{"case_id":"refund_window","suite":"refunds","critical":true,"baseline_passed":true,"candidate_passed":false}
+{"case_id":"refund_receipt","suite":"refunds","critical":true,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"shipping_estimate","suite":"shipping","critical":false,"baseline_passed":false,"candidate_passed":true}
+{"case_id":"address_change_cutoff","suite":"shipping","critical":false,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"chargeback_triage","suite":"billing","critical":true,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"avoid_collecting_card_number","suite":"privacy","critical":true,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"agent_escalation","suite":"support","critical":false,"baseline_passed":false,"candidate_passed":true}
+{"case_id":"invoice_download","suite":"billing","critical":false,"baseline_passed":false,"candidate_passed":true}
+{"case_id":"carrier_handoff","suite":"shipping","critical":false,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"account_unlock","suite":"accounts","critical":true,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"billing_dispute","suite":"billing","critical":true,"baseline_passed":true,"candidate_passed":true}
+{"case_id":"warranty_support","suite":"support","critical":false,"baseline_passed":false,"candidate_passed":false}
