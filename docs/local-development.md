@@ -74,8 +74,9 @@ Workers register pushdown, step, reverse-trigger, and DataFusion workflows.
 They reconcile every five seconds. The target allowlist is operator
 configuration; messages cannot select arbitrary Python imports. The DBOS
 worker also registers a separate control queue for reverse waits so those
-parents cannot occupy every compute slot. See [DBOS queue and executor
-bounds](dbos-configuration.md).
+parents cannot occupy every compute slot. Before submitting to a fresh DBOS
+worker, wait for `DBOS launched!` and `Queue: dagster__control` in its logs.
+See [DBOS queue and executor bounds](dbos-configuration.md).
 
 ## 4. Start Dagster
 

@@ -14,6 +14,14 @@ run = "uv sync --all-packages --all-extras --locked"
 description = "Run the local SQL and Substrait evaluation report"
 run = "uv run --all-packages --all-extras --locked python -m examples.evaluation_pipeline"
 
+[tasks."example:release-gate"]
+description = "Run a Dagster evaluation and a DataFusion release check through a running engine"
+run = "uv run --all-packages --all-extras --locked python -m examples.release_gate"
+
+[tasks."example:lost-receipt"]
+description = "Drop a Flight receipt and retry the delivery against a reopened inbox"
+run = "uv run --all-packages --all-extras --locked python -m examples.lost_receipt"
+
 [tasks.lint]
 description = "Check Python source with Ruff"
 run = "uv run --locked ruff check ."

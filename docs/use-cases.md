@@ -11,7 +11,10 @@ measure of model quality. You do not need a model API key, GPU, or external data
 | Normalize a table and produce a report without recomputing completed queries | [SQL and Substrait pipeline](#sql-and-substrait-pipeline) | Committed stage outputs in an Arrow artifact directory. No services to start. |
 
 The examples share a fixture, not a job dependency. You can run the local
-pipeline without running either Dagster example.
+pipeline without running either Dagster example. For one guided path from
+setup to a verified retry, start with the [agent tool walkthrough](walkthrough.md).
+For an example that crosses from Dagster into DataFusion or retries lost
+messaging, see the [advanced examples](advanced-examples.md).
 
 ## AI evaluation batch
 

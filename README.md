@@ -30,8 +30,11 @@ mise run example:pipeline -- --key evaluation-report-v1
 
 It prints a report for three synthetic answers: two passed and one failed.
 Run the command again to reuse the committed queries. This example does not
-need Docker, a background service, or a model API key. For engine-backed
-examples, follow [local service setup](docs/local-development.md).
+need Docker, a background service, or a model API key. For your first
+engine-backed run, follow the [agent tool walkthrough](docs/walkthrough.md).
+
+For a more demanding example, [hold a release on a hidden regression or recover
+from a lost Flight receipt](docs/advanced-examples.md).
 
 ## Why combine Dagster with a workflow engine?
 
